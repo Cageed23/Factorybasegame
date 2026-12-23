@@ -11,7 +11,7 @@ func _ready() -> void:
 	add_child(world)
 
 	player.world = world
-	player.position = Vector3(0.5, WorldGenerator.START_ROOM.position.y + 0.1, 3.0)
+	player.position = Vector3(0.5, WorldGenerator.START_FLOOR + 0.3, 2.5)
 	add_child(player)
 
 	# Emergency light of the start room.
@@ -19,7 +19,7 @@ func _ready() -> void:
 	lamp.light_color = Color(1.0, 0.55, 0.3)
 	lamp.light_energy = 1.4
 	lamp.omni_range = 11.0
-	lamp.position = Vector3(0.5, WorldGenerator.START_ROOM.end.y - 0.4, 0.5)
+	lamp.position = Vector3(0.5, WorldGenerator.START_CENTER.y + 1.3, 0.5)
 	add_child(lamp)
 
 	hud.player = player

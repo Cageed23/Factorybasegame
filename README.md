@@ -1,10 +1,11 @@
 # Bunker-Fabrik (Arbeitstitel)
 
-Ein Überlebensspiel im Voxel-Stil: Die Oberfläche ist giftig, also gräbst du dir
-unter der Erde einen Bunker und baust ihn zur Fabrik aus.
+Ein Überlebensspiel in der Ego-Perspektive: Die Oberfläche ist giftig, also gräbst du
+dir unter der Erde einen Bunker und baust ihn zur Fabrik aus.
 
-**Stand:** Technik-Prototyp. Graben, Foundations und Maschinen funktionieren.
-Luft, Wasser, Förderbänder und Speichern gibt es noch nicht.
+**Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Foundations und
+Maschinen funktionieren. Luft, Wasser, Förderbänder und Speichern gibt es noch nicht.
+Alle Grafiken sind Platzhalter.
 
 ## Projekt öffnen
 
@@ -18,19 +19,22 @@ Luft, Wasser, Förderbänder und Speichern gibt es noch nicht.
 | --- | --- |
 | WASD, Leertaste | laufen, springen |
 | Linksklick | Werkzeug benutzen (zum Abbauen gedrückt halten) |
-| 1–5 oder Mausrad | Werkzeug wählen |
-| X | Maschine abbauen, Material kommt zurück |
+| 1–4 oder Mausrad | Werkzeug wählen |
+| X | Maschine oder Foundation abbauen, Material kommt zurück |
 | Esc | Maus freigeben |
 
-Maschinen brauchen 2×2 Foundations und zwei Blöcke freie Höhe.
+Foundations brauchen einen ausgehobenen Raum von etwa zwei Metern Höhe. Maschinen brauchen
+2×2 Foundations und zwei Meter freie Höhe.
 
 ## Wo steht was?
 
 | Datei | Inhalt |
 | --- | --- |
-| `scripts/blocks.gd` | Blockarten: Farbe, Abbauzeit, was sie fallen lassen |
-| `scripts/world_generator.gd` | Welt: Oberfläche, Erzadern, Startraum |
+| `scripts/ground.gd` | Gestein und Erze: Farbe, Abbauzeit, Häufigkeit |
+| `shaders/rock.gdshader` | Aussehen des Gesteins |
+| `scripts/world_generator.gd` | Form der Welt: Oberfläche und Starthöhle |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |
+| `scripts/foundation.gd` | Bodenplatten |
 | `scripts/machine.gd` | Maschinen: Kosten und Aussehen |
 | `scripts/player.gd` | Laufen, Zielen, Abbauen, Bauen |
 | `scripts/hud.gd` | Anzeige auf dem Bildschirm |
@@ -39,11 +43,11 @@ Maschinen brauchen 2×2 Foundations und zwei Blöcke freie Höhe.
 
 Immer nur eine Sache ändern, speichern und mit F5 ausprobieren.
 
-1. **Schneller graben:** In `blocks.gd` bei `STONE` den Wert `seconds` von `0.45` auf `0.2` setzen.
-2. **Mehr Eisen:** In `world_generator.gd` bei `_iron` die Zahl `0.42` auf `0.3` senken.
-   Der Zufallswert muss über dieser Schwelle liegen, also gibt eine kleinere Zahl mehr Erz.
-3. **Größerer Startraum:** In `world_generator.gd` bei `START_ROOM` die zweite Zahlengruppe
-   ändern. Sie bedeutet Breite, Höhe und Länge.
+1. **Schneller graben:** In `ground.gd` bei `STONE` den Wert `seconds` von `0.45` auf `0.2` setzen.
+2. **Mehr Eisen:** In `ground.gd` den Wert `IRON_SHARE` von `0.10` auf `0.25` setzen.
+   Das heißt, ein Viertel des Gesteins ist Eisenerz.
+3. **Größere Bissen:** In `world.gd` den Wert `DIG_RADIUS` von `1.2` auf `2.0` setzen.
+   Jeder Schlag gräbt dann ein größeres Loch.
 
 ## Tests
 

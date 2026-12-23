@@ -2,6 +2,8 @@ extends SceneTree
 ## Plays through the core loop without a window:
 ## godot --headless --path . --script res://tests/test_building.gd
 
+const FLOOR := WorldGenerator.START_FLOOR
+
 var _failed := 0
 
 
@@ -20,50 +22,80 @@ func _run() -> void:
 			break
 		await physics_frame
 	_check(world.is_ready_around(player.global_position), "Welt wird geladen")
-	for i in 60:
-		await physics_frame
+	await _wait(60)
 	_check(player.is_on_floor(), "Spieler steht auf dem Boden")
 
-	# Dig a 4x3x4 room into the wall behind the start room.
-	var floor_y := int(WorldGenerator.START_ROOM.position.y)
-	for z in range(-8, -4):
-		for y in range(floor_y, floor_y + 3):
-			for x in range(0, 4):
-				_check(world.dig(Vector3i(x, y, z)) != Blocks.AIR, "Block %d,%d,%d abgebaut" % [x, y, z], true)
-	_check(world.get_block(Vector3i(1, floor_y, -6)) == Blocks.AIR, "Raum ist hohl")
+	# Solid rock behind the start cave.
+	var spot := Vector3i(0, FLOOR, -9)
+	_check(not world.is_open(Vector3(1, FLOOR + 1, -8)), "Hinter der Wand ist Fels")
+	_check(not world.can_place_foundation(spot), "Keine Foundation im massiven Fels")
 
-	var spot := Vector3i(1, floor_y, -7)
+	# Dig a room, bite by bite.
+	var total := 0.0
+	for z in range(-11, -4):
+		for x in range(-1, 4):
+			for y in [FLOOR + 1.1, FLOOR + 2.0]:
+				var loot := world.dig(Vector3(x, y, z))
+				for id: String in loot:
+					total += loot[id]
+	_check(world.is_open(Vector3(1, FLOOR + 1, -8)), "Raum ist ausgehoben")
+	_check(total > 60.0 and total < 200.0, "Abbau liefert passende Menge (%.0f m³)" % total)
+	var again := world.dig(Vector3(1, FLOOR + 1.1, -8))
+	_check(again.is_empty(), "Leerer Raum liefert nichts %s" % again)
+	_check(world.dig(Vector3(0, World.BOTTOM, 0)).is_empty(), "Grundgestein bleibt")
+
 	_check(world.place_machine("generator", spot) == null, "Maschine ohne Foundation abgelehnt")
 	for z in 2:
 		for x in 2:
-			_check(world.place_foundation(spot + Vector3i(x, -1, z)), "Foundation gelegt", true)
-	_check(not world.can_place_foundation(Vector3i(20, floor_y, 20)), "Keine Foundation im massiven Fels")
+			_check(world.place_foundation(spot + Vector3i(x, 0, z)) != null, "Foundation gelegt")
+	_check(world.place_foundation(spot) == null, "Doppelte Foundation abgelehnt")
 	var generator := world.place_machine("generator", spot)
 	_check(generator != null and generator.powered, "Generator läuft")
 	_check(world.place_machine("filter", spot) == null, "Besetzter Platz abgelehnt")
-	_check(world.dig(spot + Vector3i.DOWN) == Blocks.AIR, "Foundation unter Maschine geschützt")
+	_check(not world.remove_foundation(world.foundations[spot]), "Foundation unter Maschine geschützt")
 
-	var filter := world.place_machine("filter", Vector3i(0, floor_y, 0))
+	var filter := world.place_machine("filter", Vector3i(0, FLOOR, 0))
 	_check(filter != null and filter.powered, "Luftfilter hat Strom")
 	world.remove_machine(generator)
 	_check(not filter.powered, "Ohne Generator kein Strom")
+	_check(world.remove_foundation(world.foundations[spot]), "Freie Foundation lässt sich abbauen")
 
-	# Dig through the player, the way the mouse does.
+	# Dig through the player, the way the mouse does, and fall into the hole.
+	player.position = Vector3(3.2, FLOOR + 0.3, 3.2)
 	player.camera.rotation.x = -1.5
-	player.position = Vector3(3.5, floor_y + 0.1, 3.5)
-	for i in 10:
-		await physics_frame
-	var before: int = player.inventory.stone + player.inventory.iron + player.inventory.coal
-	for i in 120:
-		player.update_dig(true, 1.0 / 60.0)
-	_check(player.inventory.stone + player.inventory.iron + player.inventory.coal > before, "Abbau füllt das Inventar")
+	await _wait(30)
+	var stock: float = player.inventory.stone + player.inventory.iron + player.inventory.coal
+	for i in 8:
+		player.update_dig(true, player.aim(), 1.0)
+		await _wait(15)
+	_check(player.inventory.stone + player.inventory.iron + player.inventory.coal > stock + 3.0, "Spieler füllt das Inventar")
+	await _wait(60)
+	_check(player.is_on_floor() and player.position.y < FLOOR - 1.0, "Spieler steht im eigenen Loch (%.1f)" % player.position.y)
+
+	# Aiming and placing with the player's own tool.
+	player.position = Vector3(0.5, FLOOR + 0.3, 3.4)
+	player.rotation.y = 0.0
+	player.camera.rotation.x = -1.0
+	player.inventory.stone = 10.0
+	player.select_tool(Player.TOOLS.find("foundation"))
+	await _wait(30)
+	var count := world.foundations.size()
+	player.use_tool()
+	_check(world.foundations.size() == count + 1 and is_equal_approx(player.inventory.stone, 6.0), "Spieler legt eine Foundation")
+	await _wait(2)
+	player.dismantle()
+	_check(is_equal_approx(player.inventory.stone, 10.0), "Abbauen gibt Material zurück")
 
 	print("FEHLER: %d" % _failed if _failed else "ALLE TESTS OK")
 	quit(1 if _failed else 0)
 
 
-func _check(ok: bool, text: String, quiet := false) -> void:
+func _wait(frames: int) -> void:
+	for i in frames:
+		await physics_frame
+
+
+func _check(ok: bool, text: String) -> void:
 	if not ok:
 		_failed += 1
-	if not ok or not quiet:
-		print(("ok      " if ok else "FEHLER  ") + text)
+	print(("ok      " if ok else "FEHLER  ") + text)

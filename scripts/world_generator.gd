@@ -1,61 +1,57 @@
 class_name WorldGenerator
 extends VoxelGeneratorScript
-## Poisoned surface at y = 0, rock with ore veins below, start room at START_ROOM.
-## Runs on worker threads, so it must only read its members.
+## Shape of the untouched world: hilly poisoned surface around y = 0, solid rock
+## below, and the start cave. Runs on worker threads, so it only reads its members.
+##
+## Every point stores its distance to the nearest rock surface in metres:
+## negative inside rock, positive in the open. The smooth mesh is made from that.
 
-const DIRT_DEPTH := 4
-const BOTTOM := -64
-## Hollow part of the start room, in blocks.
-const START_ROOM := AABB(Vector3(-4, -20, -4), Vector3(9, 4, 9))
-## The foundation patch the player starts with, one block below the room.
-const START_PATCH := Rect2i(-1, -1, 3, 3)
+const HILL_HEIGHT := 4.0
+## Half the width, height and length of the start cave, and its centre.
+const START_SIZE := Vector3(4.5, 2.2, 4.5)
+const START_CENTER := Vector3(0, -17.8, 0)
+## Height of the start cave's floor.
+const START_FLOOR := -20
 
-var _surface := FastNoiseLite.new()
-var _iron := FastNoiseLite.new()
-var _coal := FastNoiseLite.new()
+const MAX_DISTANCE := 4.0
+
+var _hills := FastNoiseLite.new()
+var _bumps := FastNoiseLite.new()
 
 
 func _init() -> void:
-	_surface.seed = 11
-	_surface.frequency = 0.02
-	_iron.seed = 23
-	_iron.frequency = 0.11
-	_coal.seed = 37
-	_coal.frequency = 0.09
+	_hills.seed = 11
+	_hills.frequency = 0.02
+	_bumps.seed = 3
+	_bumps.frequency = 0.18
 
 
 func _get_used_channels_mask() -> int:
-	return 1 << VoxelBuffer.CHANNEL_TYPE
+	return 1 << VoxelBuffer.CHANNEL_SDF
 
 
 func _generate_block(buffer: VoxelBuffer, origin: Vector3i, _lod: int) -> void:
 	var size := buffer.get_size()
-	if origin.y > 8 or origin.y + size.y < BOTTOM:
+	if origin.y > HILL_HEIGHT + MAX_DISTANCE:
+		buffer.fill_f(MAX_DISTANCE, VoxelBuffer.CHANNEL_SDF)
+		return
+	var block := AABB(Vector3(origin), Vector3(size))
+	var cave := AABB(START_CENTER - START_SIZE, START_SIZE * 2.0).grow(MAX_DISTANCE + 1.0)
+	if block.end.y < -HILL_HEIGHT - MAX_DISTANCE and not block.intersects(cave):
+		buffer.fill_f(-MAX_DISTANCE, VoxelBuffer.CHANNEL_SDF)
 		return
 	for z in size.z:
 		for x in size.x:
-			var wx := origin.x + x
-			var wz := origin.z + z
-			var ground := int(_surface.get_noise_2d(wx, wz) * 6.0)
 			for y in size.y:
-				var id := block_at(wx, origin.y + y, wz, ground)
-				if id != Blocks.AIR:
-					buffer.set_voxel(id, x, y, z, VoxelBuffer.CHANNEL_TYPE)
+				var distance := distance_at(Vector3(origin + Vector3i(x, y, z)))
+				buffer.set_voxel_f(distance, x, y, z, VoxelBuffer.CHANNEL_SDF)
 
 
-func block_at(x: int, y: int, z: int, ground: int) -> int:
-	if y > ground or y < BOTTOM:
-		return Blocks.AIR
-	if y == BOTTOM:
-		return Blocks.BEDROCK
-	if START_ROOM.has_point(Vector3(x, y, z)):
-		return Blocks.AIR
-	if y == int(START_ROOM.position.y) - 1 and START_PATCH.has_point(Vector2i(x, z)):
-		return Blocks.FOUNDATION
-	if y > ground - DIRT_DEPTH:
-		return Blocks.DIRT
-	if _iron.get_noise_3d(x, y, z) > 0.42:
-		return Blocks.IRON_ORE
-	if _coal.get_noise_3d(x, y, z) > 0.45:
-		return Blocks.COAL
-	return Blocks.STONE
+func distance_at(point: Vector3) -> float:
+	var above_ground := point.y - _hills.get_noise_2d(point.x, point.z) * HILL_HEIGHT
+	var outside := (point - START_CENTER).abs() - START_SIZE
+	var to_cave := outside.max(Vector3.ZERO).length() + minf(outside[outside.max_axis_index()], 0.0)
+	# Rough walls and ceiling, but a floor that is easy to build on.
+	if point.y > START_FLOOR + 1:
+		to_cave += _bumps.get_noise_3dv(point) * 1.2
+	return clampf(maxf(above_ground, -to_cave), -MAX_DISTANCE, MAX_DISTANCE)

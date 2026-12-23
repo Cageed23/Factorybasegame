@@ -8,6 +8,7 @@ var player: Player
 
 var _inventory := Label.new()
 var _message := Label.new()
+var _aimed := Label.new()
 var _progress := ProgressBar.new()
 var _slots: Array[Label] = []
 var _message_time := 0.0
@@ -38,12 +39,18 @@ func _ready() -> void:
 	_add(root, _progress, Control.PRESET_CENTER)
 	_progress.position.y += 28
 
+	_aimed.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_aimed.custom_minimum_size.x = 300
+	_aimed.modulate.a = 0.8
+	_add(root, _aimed, Control.PRESET_CENTER)
+	_aimed.position.y += 52
+
 	_inventory.add_theme_font_size_override("font_size", 20)
 	_add(root, _inventory, Control.PRESET_TOP_LEFT, 20)
 
 	var help := Label.new()
 	help.text = "WASD laufen · Leertaste springen · Linksklick benutzen\n" \
-			+ "1–5 oder Mausrad: Werkzeug · X Maschine abbauen · Esc Maus frei"
+			+ "1–4 oder Mausrad: Werkzeug · X Gebautes abbauen · Esc Maus frei"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	help.modulate.a = 0.7
 	_add(root, help, Control.PRESET_TOP_RIGHT, 20)
@@ -74,6 +81,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_progress.visible = player.dig_progress > 0.0
 	_progress.value = player.dig_progress
+	_aimed.text = player.aimed_name
 	_message_time -= delta
 	_message.visible = _message_time > 0.0
 
@@ -86,7 +94,7 @@ func show_message(text: String, seconds := 3.0) -> void:
 func _refresh() -> void:
 	var lines: PackedStringArray = []
 	for item: String in ITEM_NAMES:
-		lines.append("%s: %d" % [ITEM_NAMES[item], player.inventory[item]])
+		lines.append("%s: %d" % [ITEM_NAMES[item], int(player.inventory[item])])
 	_inventory.text = "\n".join(lines)
 	for i in _slots.size():
 		var style := StyleBoxFlat.new()
@@ -99,8 +107,6 @@ func _slot_cost(tool_name: String) -> String:
 	match tool_name:
 		"dig":
 			return "gedrückt halten"
-		"stone":
-			return cost_text({"stone": 1})
 		"foundation":
 			return cost_text(Player.FOUNDATION_COST)
 	return cost_text(Machine.TYPES[tool_name].cost)

@@ -4,8 +4,8 @@ extends StaticBody3D
 
 const SIZE := Vector3i(2, 2, 2)
 const TYPES := {
-	"generator": {"name": "Generator", "cost": {"iron": 6, "coal": 4}},
-	"filter": {"name": "Luftfilter", "cost": {"iron": 8}},
+	"generator": {"name": "Generator", "cost": {"iron": 10, "coal": 6}},
+	"filter": {"name": "Luftfilter", "cost": {"iron": 12}},
 }
 
 var type: String

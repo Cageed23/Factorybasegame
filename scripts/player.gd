@@ -10,19 +10,22 @@ const JUMP_VELOCITY := 7.2
 const GRAVITY := 20.0
 const REACH := 6.0
 const MOUSE_SENSITIVITY := 0.0023
-const FOUNDATION_COST := {"stone": 2}
-const TOOLS := ["dig", "stone", "foundation", "generator", "filter"]
-const TOOL_NAMES := ["Abbauhammer", "Gestein setzen", "Foundation", "Generator", "Luftfilter"]
+const FOUNDATION_COST := {"stone": 4}
+const TOOLS := ["dig", "foundation", "generator", "filter"]
+const TOOL_NAMES := ["Abbauhammer", "Foundation", "Generator", "Luftfilter"]
 
 var world: World
-var inventory := {"stone": 0, "iron": 0, "coal": 0}
+## Cubic metres of each item. Digging adds fractions, the HUD shows whole numbers.
+var inventory := {"stone": 0.0, "iron": 0.0, "coal": 0.0}
 var tool_index := 0
 var dig_progress := 0.0
+## Name of the material under the crosshair while the hammer is selected.
+var aimed_name := ""
 var camera := Camera3D.new()
 
-var _dig_cell := Vector3i.MAX
-var _outline := MeshInstance3D.new()
-var _outline_material := StandardMaterial3D.new()
+var _preview := MeshInstance3D.new()
+var _preview_material := StandardMaterial3D.new()
+var _debris := CPUParticles3D.new()
 
 
 func _ready() -> void:
@@ -49,13 +52,15 @@ func _ready() -> void:
 	viewer.view_distance = World.VIEW_DISTANCE
 	add_child(viewer)
 
-	_outline_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_outline_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_outline.mesh = BoxMesh.new()
-	_outline.material_override = _outline_material
-	_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_outline.top_level = true
-	add_child(_outline)
+	_preview_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_preview.mesh = BoxMesh.new()
+	_preview.material_override = _preview_material
+	_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_preview.top_level = true
+	_preview.visible = false
+	add_child(_preview)
+	_create_debris()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -97,10 +102,16 @@ func _physics_process(delta: float) -> void:
 		velocity.y = JUMP_VELOCITY
 	move_and_slide()
 
-	var digging: bool = _has_mouse() and TOOLS[tool_index] == "dig" \
+	var using_hammer: bool = TOOLS[tool_index] == "dig"
+	var hit := aim()
+	var on_ground := _is_ground(hit)
+	aimed_name = ""
+	if using_hammer and on_ground:
+		aimed_name = Ground.DATA[world.ground.material_at(_rock_point(hit))].name
+	var digging := using_hammer and _has_mouse() \
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	update_dig(digging, delta)
-	_update_outline()
+	update_dig(digging, hit, delta)
+	_update_preview(hit)
 
 
 func select_tool(index: int) -> void:
@@ -108,82 +119,101 @@ func select_tool(index: int) -> void:
 	changed.emit()
 
 
-func aim() -> VoxelRaycastResult:
-	var from := camera.global_position
-	var direction := -camera.global_basis.z
-	var hit := world.raycast(from, direction, REACH)
-	# Machines are physics bodies, not blocks, so they need their own check.
-	if hit and aimed_machine():
-		return null
-	return hit
-
-
-func aimed_machine() -> Machine:
+## What the crosshair points at: ground, foundation or machine. Empty if nothing is in reach.
+func aim() -> Dictionary:
 	var from := camera.global_position
 	var query := PhysicsRayQueryParameters3D.create(
 			from, from - camera.global_basis.z * REACH, 0xFFFFFFFF, [get_rid()])
-	return get_world_3d().direct_space_state.intersect_ray(query).get("collider") as Machine
+	return get_world_3d().direct_space_state.intersect_ray(query)
 
 
-func update_dig(active: bool, delta: float) -> void:
-	var hit := aim() if active else null
-	if hit == null or not world.can_dig(hit.position):
-		_dig_cell = Vector3i.MAX
+func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
+	if not active or not _is_ground(hit) or not world.can_dig(hit.position):
 		dig_progress = 0.0
 		return
-	if hit.position != _dig_cell:
-		_dig_cell = hit.position
-		dig_progress = 0.0
-	dig_progress += delta / Blocks.DATA[world.get_block(_dig_cell)].seconds
-	if dig_progress >= 1.0:
-		var drop: String = Blocks.DATA[world.dig(_dig_cell)].drop
+	var id := world.ground.material_at(_rock_point(hit))
+	dig_progress += delta / Ground.DATA[id].seconds
+	if dig_progress < 1.0:
+		return
+	dig_progress = 0.0
+	# Aim slightly into the rock, so that each strike takes a proper bite.
+	var loot := world.dig(hit.position - hit.normal * 0.3)
+	for material: String in loot:
+		var drop: String = Ground.DATA[material].drop
 		if drop != "":
-			inventory[drop] += 1
-		dig_progress = 0.0
-		changed.emit()
+			inventory[drop] += loot[material]
+	_debris.global_position = hit.position + hit.normal * 0.2
+	_debris.direction = hit.normal
+	_debris.color = Ground.DATA[id].color
+	_debris.restart()
+	changed.emit()
 
 
 func use_tool() -> void:
 	var hit := aim()
-	if hit == null:
+	if hit.is_empty() or hit.collider is Machine:
 		return
-	match TOOLS[tool_index]:
-		"stone":
-			var cell := hit.previous_position
-			if AABB(Vector3(cell), Vector3.ONE).intersects(
-					AABB(global_position - Vector3(0.35, 0, 0.35), Vector3(0.7, 1.75, 0.7))):
-				message.emit("Du stehst im Weg.")
-			elif world.can_place_stone(cell) and _pay({"stone": 1}):
-				world.place_stone(cell)
-		"foundation":
-			if not world.can_place_foundation(hit.position):
-				message.emit("Foundations ersetzen einen Bodenblock, über dem Platz ist.")
-			elif _pay(FOUNDATION_COST):
-				world.place_foundation(hit.position)
-		_:
-			var type: String = TOOLS[tool_index]
-			var origin := hit.previous_position
-			if not world.can_place_machine(origin):
-				message.emit("Braucht 2×2 Foundations und 2 Blöcke freie Höhe.")
-			elif _overlaps_machine(origin):
-				message.emit("Du stehst im Weg.")
-			elif _pay(Machine.TYPES[type].cost):
-				world.place_machine(type, origin)
+	var cell := _target_cell(hit)
+	if TOOLS[tool_index] == "foundation":
+		if not world.can_place_foundation(cell):
+			message.emit("Hier fehlt Platz: Hebe den Raum erst aus, etwa 2 Meter hoch.")
+		elif _is_in_the_way(cell, Vector3i.ONE):
+			message.emit("Du stehst im Weg.")
+		elif _pay(FOUNDATION_COST):
+			world.place_foundation(cell)
+	else:
+		var type: String = TOOLS[tool_index]
+		if not world.can_place_machine(cell):
+			message.emit("Braucht 2×2 Foundations und 2 Meter freie Höhe.")
+		elif _is_in_the_way(cell, Machine.SIZE):
+			message.emit("Du stehst im Weg.")
+		elif _pay(Machine.TYPES[type].cost):
+			world.place_machine(type, cell)
 	changed.emit()
 
 
+## Takes down the machine or foundation under the crosshair and returns its material.
 func dismantle() -> void:
-	var machine := aimed_machine()
-	if machine == null:
-		return
-	for item: String in Machine.TYPES[machine.type].cost:
-		inventory[item] += Machine.TYPES[machine.type].cost[item]
-	world.remove_machine(machine)
+	var target: Object = aim().get("collider")
+	if target is Machine:
+		world.remove_machine(target)
+		_refund(Machine.TYPES[target.type].cost)
+	elif target is Foundation:
+		if world.remove_foundation(target):
+			_refund(FOUNDATION_COST)
+		else:
+			message.emit("Baue zuerst die Maschine ab.")
 	changed.emit()
 
 
-func _overlaps_machine(origin: Vector3i) -> bool:
-	return AABB(Vector3(origin), Vector3(Machine.SIZE)).intersects(
+func _is_ground(hit: Dictionary) -> bool:
+	return not hit.is_empty() and not (hit.collider is Machine or hit.collider is Foundation)
+
+
+func _rock_point(hit: Dictionary) -> Vector3:
+	return hit.position - hit.normal * 0.1
+
+
+## The grid cell the selected building would go to.
+func _target_cell(hit: Dictionary) -> Vector3i:
+	if not hit.collider is Foundation:
+		return world.foundation_cell_at(hit.position)
+	var cell: Vector3i = hit.collider.cell
+	if TOOLS[tool_index] == "foundation":
+		# Looking at a plate continues the floor in the direction you look.
+		var forward := -camera.global_basis.z
+		if absf(forward.x) > absf(forward.z):
+			cell.x += int(signf(forward.x))
+		else:
+			cell.z += int(signf(forward.z))
+	return cell
+
+
+## A foundation under the feet is fine, it only lifts the player a little.
+func _is_in_the_way(cell: Vector3i, size: Vector3i) -> bool:
+	if size == Vector3i.ONE:
+		return false
+	return AABB(Vector3(cell), Vector3(size)).intersects(
 			AABB(global_position - Vector3(0.35, 0, 0.35), Vector3(0.7, 1.75, 0.7)))
 
 
@@ -197,33 +227,47 @@ func _pay(cost: Dictionary) -> bool:
 	return true
 
 
+func _refund(cost: Dictionary) -> void:
+	for item: String in cost:
+		inventory[item] += cost[item]
+
+
 func _has_mouse() -> bool:
 	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
-func _update_outline() -> void:
-	var hit := aim()
-	_outline.visible = hit != null
-	if hit == null:
+func _update_preview(hit: Dictionary) -> void:
+	_preview.visible = tool_index > 0 and not hit.is_empty() and not hit.collider is Machine
+	if not _preview.visible:
 		return
-	var cell := hit.position
-	var size := Vector3.ONE
-	var ok := true
-	match TOOLS[tool_index]:
-		"dig":
-			ok = world.can_dig(cell)
-		"stone":
-			cell = hit.previous_position
-			ok = world.can_place_stone(cell)
-		"foundation":
-			ok = world.can_place_foundation(cell)
-		_:
-			cell = hit.previous_position
-			size = Vector3(Machine.SIZE)
-			ok = world.can_place_machine(cell) and not _overlaps_machine(cell)
-	_outline.mesh.size = size + Vector3.ONE * 0.02
-	_outline.global_transform = Transform3D(Basis.IDENTITY, Vector3(cell) + size / 2.0)
-	var color := Color(1, 1, 1, 0.10) if tool_index == 0 else Color(0.3, 1.0, 0.5, 0.28)
-	if not ok:
-		color = Color(1.0, 0.25, 0.2, 0.28)
-	_outline_material.albedo_color = color
+	var cell := _target_cell(hit)
+	var size := Vector3(1.0, 0.15, 1.0)
+	var ok := world.can_place_foundation(cell)
+	if TOOLS[tool_index] != "foundation":
+		size = Vector3(Machine.SIZE)
+		ok = world.can_place_machine(cell) and not _is_in_the_way(cell, Machine.SIZE)
+	_preview.mesh.size = size + Vector3.ONE * 0.02
+	_preview.global_transform = Transform3D(Basis.IDENTITY,
+			Vector3(cell) + size / 2.0 + Vector3.UP * Foundation.TOP)
+	_preview_material.albedo_color = Color(0.3, 1.0, 0.5, 0.18) if ok else Color(1.0, 0.25, 0.2, 0.18)
+
+
+func _create_debris() -> void:
+	var chunk := BoxMesh.new()
+	chunk.size = Vector3(0.09, 0.07, 0.11)
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	chunk.material = material
+	_debris.mesh = chunk
+	_debris.top_level = true
+	_debris.emitting = false
+	_debris.one_shot = true
+	_debris.explosiveness = 1.0
+	_debris.amount = 18
+	_debris.lifetime = 0.7
+	_debris.spread = 50.0
+	_debris.initial_velocity_min = 1.5
+	_debris.initial_velocity_max = 4.0
+	_debris.angular_velocity_max = 400.0
+	_debris.scale_amount_min = 0.4
+	add_child(_debris)
