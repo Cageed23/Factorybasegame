@@ -6,37 +6,52 @@ const DIRT := "dirt"
 const IRON := "iron"
 const COAL := "coal"
 const CONCRETE := "concrete"
+const HARD := "hard"
 
 ## seconds = time per strike, drop = item that lands in the inventory.
 const DATA := {
-	STONE: {"name": "Gestein", "seconds": 0.45, "drop": "stone", "color": Color(0.45, 0.41, 0.37)},
-	DIRT: {"name": "Verseuchte Erde", "seconds": 0.25, "drop": "", "color": Color(0.30, 0.25, 0.12)},
-	IRON: {"name": "Eisenerz", "seconds": 0.8, "drop": "iron", "color": Color(0.62, 0.27, 0.11)},
-	CONCRETE: {"name": "Spritzbeton", "seconds": 0.35, "drop": "stone", "color": Color(0.46, 0.48, 0.49)},
-	COAL: {"name": "Kohle", "seconds": 0.6, "drop": "coal", "color": Color(0.05, 0.05, 0.06)},
+	STONE: {"name": "Gestein", "seconds": 1.3, "drop": "stone", "color": Color(0.45, 0.41, 0.37)},
+	DIRT: {"name": "Walderde", "seconds": 0.7, "drop": "", "color": Color(0.27, 0.20, 0.13)},
+	IRON: {"name": "Eisenerz", "seconds": 2.0, "drop": "iron", "color": Color(0.62, 0.27, 0.11)},
+	CONCRETE: {"name": "Spritzbeton", "seconds": 1.0, "drop": "stone", "color": Color(0.46, 0.48, 0.49)},
+	HARD: {"name": "Urgestein (nicht abbaubar)", "seconds": 0.0, "drop": "", "color": Color(0.17, 0.20, 0.25)},
+	COAL: {"name": "Kohle", "seconds": 1.5, "drop": "coal", "color": Color(0.05, 0.05, 0.06)},
 }
 
 ## Share of the rock that is ore, from 0 (none) to 1 (everything).
 const IRON_SHARE := 0.10
 const COAL_SHARE := 0.08
+## Share of the rock that can never be dug. You have to plan around it.
+const HARD_SHARE := 0.22
 
-## Everything above this height is poisoned dirt.
-const DIRT_HEIGHT := -5.0
+## The soil on top of the rock is this many metres thick.
+const DIRT_DEPTH := 4.0
 
 ## The vein pattern is a cube of this many metres that repeats.
 const VEIN_SIZE := 64
+## The shader knows the height of the surface in a square of this many metres.
+const MAP_SIZE := 512
 
 static var _rock: ImageTexture
 static var _rock_normal: ImageTexture
+static var _surface: ImageTexture
 
-var _iron := VeinField.new(36, IRON_SHARE)
-var _coal := VeinField.new(24, COAL_SHARE)
+var _generator: WorldGenerator
+var _iron := VeinField.new(34, IRON_SHARE, 0.06)
+var _coal := VeinField.new(29, COAL_SHARE, 0.06)
+var _hard := VeinField.new(36, HARD_SHARE, 0.05)
+
+
+func _init(generator: WorldGenerator) -> void:
+	_generator = generator
 
 
 ## Material of untouched ground. The same rules are in shaders/rock.gdshader, so what you see is what you dig.
 func material_at(point: Vector3) -> String:
-	if point.y > DIRT_HEIGHT:
+	if point.y > _generator.hill_height(point.x, point.z) - DIRT_DEPTH:
 		return DIRT
+	if _hard.has(point):
+		return HARD
 	if _iron.has(point):
 		return IRON
 	if _coal.has(point):
@@ -49,14 +64,19 @@ func create_material() -> ShaderMaterial:
 	material.shader = load("res://shaders/rock.gdshader")
 	if _rock == null:
 		_create_rock_textures()
+		_create_surface_map()
 	material.set_shader_parameter("rock", _rock)
 	material.set_shader_parameter("rock_normal", _rock_normal)
 	material.set_shader_parameter("iron_veins", _iron.texture)
 	material.set_shader_parameter("coal_veins", _coal.texture)
+	material.set_shader_parameter("hard_veins", _hard.texture)
+	material.set_shader_parameter("hard_threshold", _hard.threshold)
+	material.set_shader_parameter("surface_map", _surface)
+	material.set_shader_parameter("map_size", float(MAP_SIZE))
 	material.set_shader_parameter("iron_threshold", _iron.threshold)
 	material.set_shader_parameter("coal_threshold", _coal.threshold)
 	material.set_shader_parameter("vein_size", float(VEIN_SIZE))
-	material.set_shader_parameter("dirt_height", DIRT_HEIGHT)
+	material.set_shader_parameter("dirt_depth", DIRT_DEPTH)
 	for id: String in DATA:
 		material.set_shader_parameter(id + "_color", DATA[id].color)
 	return material
@@ -85,16 +105,25 @@ static func _create_rock_textures() -> void:
 	_rock_normal = ImageTexture.create_from_image(normals)
 
 
+func _create_surface_map() -> void:
+	var image := Image.create(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RF)
+	for y in MAP_SIZE:
+		for x in MAP_SIZE:
+			var height := _generator.hill_height(x + 0.5 - MAP_SIZE / 2.0, y + 0.5 - MAP_SIZE / 2.0)
+			image.set_pixel(x, y, Color(height, 0, 0))
+	_surface = ImageTexture.create_from_image(image)
+
+
 ## A repeating cube of noise. Values above the threshold are ore.
 class VeinField:
 	var texture := ImageTexture3D.new()
 	var threshold: float
 	var _values: PackedByteArray
 
-	func _init(vein_seed: int, share: float) -> void:
+	func _init(vein_seed: int, share: float, frequency: float) -> void:
 		var noise := FastNoiseLite.new()
 		noise.seed = vein_seed
-		noise.frequency = 0.06
+		noise.frequency = frequency
 		noise.fractal_octaves = 2
 		var images := noise.get_seamless_image_3d(VEIN_SIZE, VEIN_SIZE, VEIN_SIZE)
 		texture.create(Image.FORMAT_L8, VEIN_SIZE, VEIN_SIZE, VEIN_SIZE, false, images)

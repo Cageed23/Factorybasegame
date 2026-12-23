@@ -9,7 +9,13 @@ uniform sampler3D coal_veins : repeat_enable, filter_linear;
 uniform float iron_threshold;
 uniform float coal_threshold;
 uniform float vein_size = 64.0;
-uniform float dirt_height;
+uniform sampler3D hard_veins : repeat_enable, filter_linear;
+uniform float hard_threshold;
+uniform sampler2D surface_map : repeat_disable, filter_linear;
+uniform float map_size;
+uniform float dirt_depth;
+uniform vec3 hard_color : source_color;
+uniform vec3 moss_color : source_color = vec3(0.19, 0.23, 0.10);
 uniform vec3 stone_color : source_color;
 uniform vec3 dirt_color : source_color;
 uniform vec3 iron_color : source_color;
@@ -52,12 +58,19 @@ void fragment() {
 	float grain = (small - 0.5) * 0.04;
 	float iron = smoothstep(-0.012, 0.012, texture(iron_veins, world_position / vein_size).r - iron_threshold + grain);
 	float coal = smoothstep(-0.012, 0.012, texture(coal_veins, world_position / vein_size).r - coal_threshold + grain);
-	float dirt = smoothstep(-0.4, 0.4, world_position.y - dirt_height + (large - 0.5));
+	float hard = smoothstep(-0.008, 0.008, texture(hard_veins, world_position / vein_size).r - hard_threshold + grain * 0.5);
+	float below = texture(surface_map, world_position.xz / map_size + 0.5).r - world_position.y;
+	float dirt = smoothstep(-0.4, 0.4, dirt_depth - below + (large - 0.5));
+	float moss = smoothstep(0.7, 0.3, below) * smoothstep(0.35, 0.6, normal.y + (large - 0.5) * 0.5);
+	iron *= 1.0 - hard;
+	coal *= 1.0 - hard;
 	coal *= 1.0 - iron;
 	iron *= 1.0 - dirt;
 	coal *= 1.0 - dirt;
 
-	vec3 color = mix(stone_color, dirt_color, dirt);
+	hard *= 1.0 - dirt;
+	vec3 color = mix(stone_color, hard_color, hard);
+	color = mix(color, mix(dirt_color, moss_color, moss * (0.45 + large * 0.6)), dirt);
 	color = mix(color, coal_color, coal);
 	color = mix(color, iron_color, iron);
 	float sprayed = smoothstep(0.35, 0.65, concrete + (small - 0.5) * 0.3);
@@ -65,8 +78,9 @@ void fragment() {
 	shade = mix(shade, 0.8 + small * 0.35, sprayed);
 	iron *= 1.0 - sprayed;
 	coal *= 1.0 - sprayed;
+	hard *= 1.0 - sprayed;
 	ALBEDO = color * shade;
-	ROUGHNESS = mix(0.95, 0.45, max(iron, coal));
+	ROUGHNESS = mix(0.95, 0.45, max(max(iron, coal), hard * 0.8));
 	METALLIC = iron * 0.3;
 
 	vec3 bump_x = texture(rock_normal, world_position.zy * 0.31).xyz * 2.0 - 1.0;

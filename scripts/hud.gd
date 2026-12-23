@@ -2,7 +2,7 @@ class_name Hud
 extends CanvasLayer
 ## Crosshair, air and health, inventory, tool bar and short messages.
 
-const ITEM_NAMES := {"stone": "Gestein", "iron": "Eisenerz", "coal": "Kohle"}
+const ITEM_NAMES := {"stone": "Gestein", "iron": "Eisenerz", "coal": "Kohle", "wood": "Holz"}
 
 var player: Player
 
@@ -31,6 +31,10 @@ func _ready() -> void:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# A dark outline keeps the text readable against the bright sky.
+	root.theme = Theme.new()
+	root.theme.set_constant("outline_size", "Label", 5)
+	root.theme.set_color("font_outline_color", "Label", Color(0, 0, 0, 0.75))
 	add_child(root)
 
 	_danger.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -68,13 +72,13 @@ func _ready() -> void:
 
 	var help := Label.new()
 	help.text = "WASD laufen · Leertaste springen · Linksklick benutzen\n" \
-			+ "1–6 oder Mausrad: Werkzeug · X Gebautes abbauen\n" \
-			+ "E Generator befüllen · F1 Cheats · Esc Maus frei"
+			+ "1–8 oder Mausrad: Werkzeug · R Rohr drehen · X Gebautes abbauen\n" \
+			+ "E Tür, Generator befüllen · F1 Cheats · Esc Maus frei"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	help.modulate.a = 0.7
 	_add(root, help, Control.PRESET_TOP_RIGHT, 20)
 
-	_cheats.text = "CHEAT-MODUS: unverwundbar, Bauen kostenlos\nLeertaste hoch · Umschalt runter · F2 Oberfläche · F3 Bunker"
+	_cheats.text = "CHEAT-MODUS: unverwundbar, Bauen kostenlos\nLeertaste hoch · Umschalt runter · F2 Oberfläche · F3 Safehouse"
 	_cheats.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cheats.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
 	_add(root, _cheats, Control.PRESET_TOP_RIGHT, 20)
@@ -87,10 +91,11 @@ func _ready() -> void:
 	_add(root, _message, Control.PRESET_CENTER_BOTTOM, 120)
 
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 10)
+	bar.add_theme_constant_override("separation", 6)
 	for i in Player.TOOLS.size():
 		var slot := Label.new()
-		slot.custom_minimum_size = Vector2(180, 62)
+		slot.custom_minimum_size = Vector2(148, 62)
+		slot.add_theme_font_size_override("font_size", 14)
 		slot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		slot.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		slot.text = "%d  %s\n%s" % [i + 1, Player.TOOL_NAMES[i], _slot_cost(Player.TOOLS[i])]
@@ -172,7 +177,7 @@ func _create_gauges(root: Control) -> void:
 		_gauges[gauge[0]] = bar
 	box.add_child(_room)
 	_add(root, box, Control.PRESET_TOP_LEFT, 20)
-	box.position.y = 125
+	box.position.y = 150
 
 
 func show_message(text: String, seconds := 3.0) -> void:
@@ -198,7 +203,11 @@ func _slot_cost(tool_name: String) -> String:
 		"dig":
 			return "gedrückt halten"
 		"fill":
-			return "Gestein nach Menge"
+			return "nach Menge"
+		"ladder":
+			return cost_text(Ladder.COST)
+		"pipe":
+			return cost_text(Pipe.COST)
 		"foundation":
 			return cost_text(Player.FOUNDATION_COST)
 	return cost_text(Machine.TYPES[tool_name].cost)

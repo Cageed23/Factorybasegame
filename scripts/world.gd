@@ -2,8 +2,8 @@ class_name World
 extends Node3D
 ## Owns the ground, the foundations, the machines and the air, and enforces the building rules.
 
-const VIEW_DISTANCE := 64
-const DIG_RADIUS := 1.2
+const VIEW_DISTANCE := 128
+const DIG_RADIUS := 1.0
 const FILL_RADIUS := 1.1
 ## How many metres a blocked foundation may move to find a free place.
 const SNAP_RANGE := 3
@@ -12,13 +12,18 @@ const NO_CELL := Vector3i.MAX
 ## Rock below this height can't be dug.
 const BOTTOM := -64.0
 
-var ground := Ground.new()
+var ground: Ground
+var house := House.new()
+var forest := Forest.new()
 var terrain := VoxelTerrain.new()
 var air: Air
 ## Grid cell (Vector3i) -> Foundation. The cell's y is the floor height.
 var foundations := {}
 ## Grid cell (Vector3i) -> Machine standing in it.
 var machines := {}
+var ladders: Array[Ladder] = []
+## Grid cell (Vector3i) -> Pipe.
+var pipes := {}
 ## Machines in the order they were built. Power goes to the oldest first.
 var machine_list: Array[Machine] = []
 var power_supply := 0
@@ -32,6 +37,7 @@ var _concrete := {}
 func _ready() -> void:
 	var generator := WorldGenerator.new()
 	air = Air.new(generator)
+	ground = Ground.new(generator)
 	terrain.mesher = VoxelMesherTransvoxel.new()
 	terrain.mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_MIXEL4_S4
 	terrain.generator = generator
@@ -40,15 +46,18 @@ func _ready() -> void:
 	add_child(terrain)
 	_tool = terrain.get_voxel_tool()
 	_tool.channel = VoxelBuffer.CHANNEL_SDF
-	for z in range(-1, 2):
-		for x in range(-1, 2):
-			_add_foundation(Vector3i(x, WorldGenerator.START_FLOOR, z))
+	add_child(house)
+	forest.plant(generator)
+	add_child(forest)
 
 
 func _physics_process(delta: float) -> void:
+	air.is_door_open = house.door.is_open()
 	air.step(delta)
 	_update_power(delta)
 	for machine in machine_list:
+		if machine.type == "turbine":
+			machine.has_intake = reaches_surface(machine)
 		machine.work(room_of(machine), delta)
 
 
@@ -74,7 +83,7 @@ func is_open(point: Vector3) -> bool:
 
 
 func can_dig(point: Vector3) -> bool:
-	return point.y - DIG_RADIUS > BOTTOM
+	return point.y - DIG_RADIUS > BOTTOM and material_at(point) != Ground.HARD
 
 
 func material_at(point: Vector3) -> String:
@@ -89,9 +98,17 @@ func dig(point: Vector3) -> Dictionary:
 	var loot := {}
 	if not can_dig(point):
 		return loot
-	var change := _edit(_cells_around(point, DIG_RADIUS), func() -> void:
+	var cells := _cells_around(point, DIG_RADIUS)
+	var hard := {}
+	for cell in cells:
+		if material_at(Vector3(cell)) == Ground.HARD:
+			hard[cell] = _distance(cell)
+	var change := _edit(cells, func() -> void:
 		_tool.mode = VoxelTool.MODE_REMOVE
-		_tool.do_sphere(point, DIG_RADIUS))
+		_tool.do_sphere(point, DIG_RADIUS)
+		# Hard rock stays exactly as it was.
+		for cell: Vector3i in hard:
+			_tool.set_voxel_f(cell, hard[cell]))
 	for cell: Vector3i in change:
 		# Stored distances are rounded, so ignore tiny differences.
 		if change[cell] > -0.02:
@@ -176,7 +193,10 @@ func can_place_foundation(cell: Vector3i) -> bool:
 	for height in [-1, 0, 1]:
 		if foundations.has(cell + Vector3i(0, height, 0)):
 			return false
-	if machines.has(cell) or machines.has(cell + Vector3i.DOWN):
+	# The safehouse has no solid ground for heavy machines.
+	if absf(cell.x + 0.5) < House.HALF + 1.0 and absf(cell.z + 0.5) < House.HALF + 1.0 and cell.y > -3:
+		return false
+	if machines.has(cell) or machines.has(cell + Vector3i.DOWN) or pipes.has(cell + Vector3i.DOWN):
 		return false
 	var middle := Vector3(cell) + Vector3(0.5, 0, 0.5)
 	if not is_open(middle + Vector3.UP * 1.0) or not is_open(middle + Vector3.UP * 1.8):
@@ -205,10 +225,100 @@ func remove_foundation(foundation: Foundation) -> bool:
 	return true
 
 
+## Pipes need open space, but they may pass through the walls of the safehouse.
+func can_place_pipe(cell: Vector3i) -> bool:
+	return not pipes.has(cell) and not machines.has(cell) \
+			and not foundations.has(cell + Vector3i.UP) \
+			and is_open(Vector3(cell) + Vector3.ONE * 0.5)
+
+
+## Adds a pipe. It joins the piece behind it first, then one more open end next to it.
+func place_pipe(cell: Vector3i, direction: Vector3i) -> Pipe:
+	if not can_place_pipe(cell):
+		return null
+	var pipe := Pipe.create(cell, direction)
+	add_child(pipe)
+	pipes[cell] = pipe
+	var sides: Array[Vector3i] = [-direction]
+	sides.append_array(Pipe.DIRECTIONS)
+	for side in sides:
+		if not pipe.has_open_end():
+			break
+		if pipe.links.has(side):
+			continue
+		var neighbour: Pipe = pipes.get(cell + side)
+		if neighbour and neighbour.has_open_end():
+			neighbour.links.append(-side)
+			neighbour.refresh()
+			pipe.links.append(side)
+		elif side == Vector3i.DOWN and _has_port_at(cell):
+			pipe.links.append(side)
+	pipe.refresh()
+	return pipe
+
+
+func remove_pipe(pipe: Pipe) -> void:
+	pipes.erase(pipe.cell)
+	for side in pipe.links:
+		var neighbour: Pipe = pipes.get(pipe.cell + side)
+		if neighbour:
+			neighbour.links.erase(-side)
+			neighbour.refresh()
+	pipe.queue_free()
+
+
+func _has_port_at(cell: Vector3i) -> bool:
+	var below: Machine = machines.get(cell + Vector3i.DOWN)
+	return below != null and below.type == "turbine" and below.port() == cell
+
+
+## Follows the pipes from the turbine's stub and checks if they end in the open air.
+func reaches_surface(turbine: Machine) -> bool:
+	var pipe: Pipe = pipes.get(turbine.port())
+	if pipe == null or not pipe.links.has(Vector3i.DOWN):
+		return false
+	var came_from := Vector3i.DOWN
+	while pipe.links.size() == 2:
+		var next := pipe.links[0] if pipe.links[1] == came_from else pipe.links[1]
+		if not pipes.has(pipe.cell + next):
+			return false
+		pipe = pipes[pipe.cell + next]
+		came_from = -next
+	var end := pipe.cell
+	# Above the safehouse, the opening has to be over the roof.
+	var over_house := absf(end.x + 0.5) < House.HALF + 0.7 and absf(end.z + 0.5) < House.HALF + 0.7
+	return end.y >= (House.ROOF_TOP - 0.5 if over_house else air.hill_height(end.x + 0.5, end.z + 0.5))
+
+
+func place_ladder(at: Vector3, normal: Vector3) -> Ladder:
+	var ladder := Ladder.create(at, normal)
+	add_child(ladder)
+	ladders.append(ladder)
+	return ladder
+
+
+func remove_ladder(ladder: Ladder) -> void:
+	ladders.erase(ladder)
+	ladder.queue_free()
+
+
+func has_ladder_at(at: Vector3) -> bool:
+	return ladders.any(func(ladder: Ladder) -> bool: return ladder.position.distance_to(at) < 0.4)
+
+
+## True if someone whose feet are here can hold on to a ladder.
+func can_climb(feet: Vector3) -> bool:
+	for ladder in ladders:
+		var offset := feet - ladder.position
+		if Vector2(offset.x, offset.z).length() < 0.9 and offset.y > -1.6 and offset.y < Ladder.LENGTH + 0.1:
+			return true
+	return false
+
+
 ## Machines need free space and a foundation under every metre of their footprint.
 func can_place_machine(origin: Vector3i) -> bool:
 	for cell in _machine_cells(origin):
-		if machines.has(cell) or not is_open(Vector3(cell) + Vector3(0.5, 0.6, 0.5)):
+		if machines.has(cell) or pipes.has(cell) or not is_open(Vector3(cell) + Vector3(0.5, 0.6, 0.5)):
 			return false
 		if cell.y == origin.y and not foundations.has(cell):
 			return false
@@ -226,6 +336,10 @@ func place_machine(type: String, origin: Vector3i) -> Machine:
 	machine_list.append(machine)
 	for cell in _machine_cells(origin):
 		machines[cell] = machine
+	var above: Pipe = pipes.get(machine.port())
+	if type == "turbine" and above and above.has_open_end():
+		above.links.append(Vector3i.DOWN)
+		above.refresh()
 	return machine
 
 
@@ -233,6 +347,10 @@ func remove_machine(machine: Machine) -> void:
 	for cell in _machine_cells(machine.origin):
 		machines.erase(cell)
 	machine_list.erase(machine)
+	var above: Pipe = pipes.get(machine.port())
+	if machine.type == "turbine" and above:
+		above.links.erase(Vector3i.DOWN)
+		above.refresh()
 	machine.queue_free()
 
 
@@ -261,7 +379,7 @@ func _level_ground(cell: Vector3i) -> void:
 	_edit(corners, func() -> void:
 		for corner in corners:
 			var height := float(corner.y - cell.y)
-			if _distance(corner) < height:
+			if _distance(corner) < height and material_at(Vector3(corner)) != Ground.HARD:
 				_tool.set_voxel_f(corner, height))
 
 

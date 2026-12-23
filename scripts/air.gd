@@ -1,12 +1,13 @@
 class_name Air
 extends RefCounted
-## Air in the caves. Connected open space forms one room with shared air.
+## Air in the safehouse and the caves. Connected open space forms one room with shared air.
 ## Digging makes a room bigger and its air thinner. A hole to the surface lets poison in.
 
-## Share of oxygen the start cave has at the beginning.
-const START_OXYGEN := 0.9
-## Cubic metres per second that stream in through each open metre to the surface.
+## Cubic metres per second that stream in through each open metre to the surface,
+## through the open door of the safehouse, and through its old walls.
 const BREACH_FLOW := 5.0
+const DOOR_FLOW := 1.0
+const WALL_FLOW := 0.1
 
 const SIDES: Array[Vector3i] = [
 	Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]
@@ -39,28 +40,27 @@ class Room:
 
 var rooms: Array[Room] = []
 
+var is_door_open := false
+
 var _room_of := {}
+## The grid points inside the safehouse (used as a set).
+var _house := {}
 var _generator: WorldGenerator
 
 
 func _init(generator: WorldGenerator) -> void:
 	_generator = generator
-	var reach := Vector3i(WorldGenerator.START_SIZE.ceil()) + Vector3i.ONE * 2
-	var center := Vector3i(WorldGenerator.START_CENTER.round())
-	var open: Array[Vector3i] = []
-	for z in range(-reach.z, reach.z + 1):
-		for y in range(-reach.y, reach.y + 1):
-			for x in range(-reach.x, reach.x + 1):
-				var cell := center + Vector3i(x, y, z)
-				if generator.distance_at(Vector3(cell)) > 0.0:
-					open.append(cell)
-	open_cells(open)
-	for room in rooms:
-		room.oxygen = room.volume() * START_OXYGEN
+	var room := Room.new()
+	for cell in House.cells():
+		_house[cell] = true
+		_room_of[cell] = room
+		room.cells[cell] = true
+	room.oxygen = room.volume()
+	rooms.append(room)
 
 
 func is_outside(cell: Vector3i) -> bool:
-	return cell.y > hill_height(cell.x, cell.z)
+	return cell.y > hill_height(cell.x, cell.z) and not _house.has(cell)
 
 
 ## Height of the natural surface.
@@ -70,12 +70,22 @@ func hill_height(x: float, z: float) -> float:
 
 ## The room at a point, or null if there is none (in rock or outside).
 func room_at(point: Vector3) -> Room:
+	if House.contains(point):
+		return house_room()
+	if point.y > hill_height(point.x, point.z):
+		return null
 	var corner := Vector3i(point.floor())
 	for i in 8:
 		var room: Room = _room_of.get(corner + Vector3i(i & 1, (i >> 1) & 1, (i >> 2) & 1))
 		if room:
 			return room
 	return null
+
+
+## The room the safehouse belongs to. Caves below it are part of it
+## until something closes the way.
+func house_room() -> Room:
+	return _room_of[House.cells()[0]]
 
 
 ## Call this when rock was removed. Joins rooms that are now connected.
@@ -120,11 +130,15 @@ func close_cells(cells: Array[Vector3i]) -> void:
 
 func step(delta: float) -> void:
 	for room in rooms:
-		if room.breaches.is_empty():
-			continue
-		var exchanged := minf(BREACH_FLOW * room.breaches.size() * delta / room.volume(), 1.0)
-		room.oxygen = lerpf(room.oxygen, room.volume(), exchanged)
-		room.poison = lerpf(room.poison, room.volume(), exchanged)
+		_let_in(room, BREACH_FLOW * room.breaches.size() * delta)
+	_let_in(house_room(), (WALL_FLOW + (DOOR_FLOW if is_door_open else 0.0)) * delta)
+
+
+## Replaces some of the room's air with air from outside.
+func _let_in(room: Room, amount: float) -> void:
+	var exchanged := minf(amount / room.volume(), 1.0)
+	room.oxygen = lerpf(room.oxygen, room.volume(), exchanged)
+	room.poison = lerpf(room.poison, room.volume(), exchanged)
 
 
 func _merge(a: Room, b: Room) -> Room:

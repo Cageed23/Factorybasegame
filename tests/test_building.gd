@@ -2,7 +2,7 @@ extends SceneTree
 ## Plays through the core loop without a window:
 ## godot --headless --path . --script res://tests/test_building.gd
 
-const FLOOR := WorldGenerator.START_FLOOR
+const FLOOR := TestCave.FLOOR
 
 var _failed := 0
 
@@ -17,15 +17,11 @@ func _run() -> void:
 	await process_frame
 	var world: World = main.world
 	var player: Player = main.player
-	for i in 1200:
-		if world.is_ready_around(player.global_position):
-			break
-		await physics_frame
-	_check(world.is_ready_around(player.global_position), "Welt wird geladen")
-	await _wait(60)
+	await TestCave.dig(world)
+	await TestCave.enter(player, self)
 	_check(player.is_on_floor(), "Spieler steht auf dem Boden")
 
-	# Solid rock behind the start cave.
+	# Solid rock behind the cave.
 	var spot := Vector3i(0, FLOOR, -9)
 	_check(not world.is_open(Vector3(1, FLOOR + 1, -8)), "Hinter der Wand ist Fels")
 	_check(not world.can_place_foundation(spot), "Keine Foundation im massiven Fels")
@@ -68,8 +64,8 @@ func _run() -> void:
 	player.camera.rotation.x = -1.5
 	await _wait(30)
 	var stock: float = player.inventory.stone + player.inventory.iron + player.inventory.coal
-	for i in 8:
-		player.update_dig(true, player.aim(), 1.0)
+	for i in 14:
+		player.update_dig(true, player.aim(), 3.0)
 		await _wait(15)
 	_check(player.inventory.stone + player.inventory.iron + player.inventory.coal > stock + 3.0, "Spieler füllt das Inventar")
 	await _wait(60)
@@ -116,8 +112,11 @@ func _run() -> void:
 	print("        %d von 80 Blickrichtungen mit Platz, %d davon weiter als 2,5 m weg" % [shown, far])
 	_check(shown >= 70 and far <= 8, "Vorschau bleibt am Fadenkreuz")
 
+	# How long it takes to dig a room of 4 x 4 x 2.5 metres.
+	print("        Raum mit 40 m³ dauert etwa %d Sekunden" % _seconds_for_room(world))
+
 	# Cheat mode: free, unhurt and through solid rock.
-	player.inventory = {"stone": 0.0, "iron": 0.0, "coal": 0.0}
+	player.inventory = {"stone": 0.0, "iron": 0.0, "coal": 0.0, "wood": 0.0}
 	player.set_cheating(true)
 	_check(player._pay({"iron": 500}) and player.inventory.iron == 0.0, "Cheat: Bauen kostet nichts")
 	player.fly_to_surface()
@@ -135,6 +134,21 @@ func _run() -> void:
 
 	print("FEHLER: %d" % _failed if _failed else "ALLE TESTS OK")
 	quit(1 if _failed else 0)
+
+
+## Digs like a player: always at the first rock in sight.
+func _seconds_for_room(world: World) -> float:
+	var strikes := 0
+	for x in range(20, 24):
+		for y: float in [-18.0, -19.0]:
+			for z in range(20, 24):
+				for i in 4:
+					var spot := Vector3(x, y, z)
+					if world.is_open(spot):
+						break
+					world.dig(spot)
+					strikes += 1
+	return strikes * Ground.DATA[Ground.STONE].seconds
 
 
 func _wait(frames: int) -> void:

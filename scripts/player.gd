@@ -11,29 +11,32 @@ const JUMP_VELOCITY := 7.2
 const GRAVITY := 20.0
 const REACH := 6.0
 const FLY_SPEED := 14.0
-const START := Vector3(0.5, WorldGenerator.START_FLOOR + 0.3, 2.5)
+const CLIMB_SPEED := 3.0
 const MOUSE_SENSITIVITY := 0.0023
 const FOUNDATION_COST := {"stone": 4}
-const TOOLS := ["dig", "fill", "foundation", "generator", "turbine", "filter"]
-const TOOL_NAMES := ["Abbauhammer", "Spritzbeton", "Foundation", "Generator", "Luftturbine", "Luftfilter"]
+const TOOLS := ["dig", "fill", "ladder", "foundation", "pipe", "generator", "turbine", "filter"]
+const TOOL_NAMES := ["Abbauhammer", "Spritzbeton", "Leiter", "Foundation", "Rohr", "Generator", "Luftturbine", "Luftfilter"]
 
 const MAX_HEALTH := 100.0
 ## Oxygen the player uses, in cubic metres per second.
-const BREATHING := 0.6
+const BREATHING := 0.3
 ## Below this share of oxygen a warning appears. Only a complete lack does harm.
 const LOW_OXYGEN := 0.25
 const NO_OXYGEN := 0.005
 ## Above this share of poison it gets dangerous.
 const MAX_POISON := 0.15
-## Health lost per second at worst, and won back in good air.
-const DAMAGE := 7.0
-const HEALING := 2.0
+## Health lost per second without oxygen and in pure poison, and won back in good air.
+const SUFFOCATION := 7.0
+const POISONING := 0.8
+const HEALING := 0.5
 
 var world: World
 ## Cubic metres of each item. Digging adds fractions, the HUD shows whole numbers.
-var inventory := {"stone": 0.0, "iron": 0.0, "coal": 0.0}
+var inventory := {"stone": 0.0, "iron": 0.0, "coal": 0.0, "wood": 12.0}
 var tool_index := 0
 var dig_progress := 0.0
+## Direction for the next pipe. ZERO follows the side you point at.
+var pipe_direction := Vector3i.ZERO
 var health := MAX_HEALTH
 ## Shares of oxygen and poison in the air around the player, from 0 to 1.
 var oxygen := 1.0
@@ -47,7 +50,7 @@ var aimed_name := ""
 var camera := Camera3D.new()
 
 ## Where the player last stood in the open, to get out of the rock after flying.
-var _last_open := START
+var _last_open := House.START
 var _collision := CollisionShape3D.new()
 var _preview := MeshInstance3D.new()
 var _preview_box := BoxMesh.new()
@@ -57,7 +60,11 @@ var _debris := CPUParticles3D.new()
 
 
 func _ready() -> void:
-	position = START
+	position = House.START
+	rotation.y = 0.8
+	# Tunnels are bumpy, so walk up steeper slopes than usual.
+	floor_max_angle = deg_to_rad(55.0)
+	floor_snap_length = 0.3
 	_collision.shape = CapsuleShape3D.new()
 	_collision.shape.radius = 0.35
 	_collision.shape.height = 1.75
@@ -78,6 +85,7 @@ func _ready() -> void:
 
 	var viewer := VoxelViewer.new()
 	viewer.view_distance = World.VIEW_DISTANCE
+	viewer.view_distance_vertical_ratio = 0.4
 	add_child(viewer)
 
 	_preview_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -115,14 +123,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif event.physical_keycode == KEY_X:
 			dismantle()
+		elif event.physical_keycode == KEY_R:
+			turn_pipe()
 		elif event.physical_keycode == KEY_E:
-			refuel()
+			interact()
 		elif event.keycode == KEY_F1:
 			set_cheating(not is_cheating)
 		elif event.keycode == KEY_F2 and is_cheating:
 			fly_to_surface()
 		elif event.keycode == KEY_F3 and is_cheating:
-			position = START
+			position = House.START
+			velocity = Vector3.ZERO
 		elif event.keycode >= KEY_1 and event.keycode < KEY_1 + TOOLS.size():
 			select_tool(event.keycode - KEY_1)
 
@@ -134,17 +145,10 @@ func _physics_process(delta: float) -> void:
 	if _has_mouse():
 		input.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		input.y = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
-	var direction := basis * Vector3(input.x, 0, input.y).normalized()
 	if is_cheating:
-		_fly(direction, delta)
+		_fly(basis * Vector3(input.x, 0, input.y).normalized(), delta)
 	else:
-		velocity.x = direction.x * SPEED
-		velocity.z = direction.z * SPEED
-		if not is_on_floor():
-			velocity.y -= GRAVITY * delta
-		elif _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE):
-			velocity.y = JUMP_VELOCITY
-		move_and_slide()
+		walk(input, _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE), delta)
 	_breathe(delta)
 
 	var using_hammer: bool = TOOLS[tool_index] == "dig"
@@ -155,10 +159,31 @@ func _physics_process(delta: float) -> void:
 		aimed_name = Ground.DATA[world.material_at(_rock_point(hit))].name
 	elif not hit.is_empty() and hit.collider is Machine:
 		aimed_name = hit.collider.status()
+	elif not hit.is_empty() and hit.collider is House.Door:
+		aimed_name = "Tür · E öffnen"
+	elif using_hammer and not hit.is_empty() and hit.collider is Forest:
+		aimed_name = "Baum fällen"
 	var digging := using_hammer and _has_mouse() \
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	update_dig(digging, hit, delta)
 	_update_preview(hit)
+
+
+## Walks, jumps, falls or climbs. input.y is -1 for forward and 1 for back.
+func walk(input: Vector2, jump: bool, delta: float) -> void:
+	var direction := basis * Vector3(input.x, 0, input.y).normalized()
+	velocity.x = direction.x * SPEED
+	velocity.z = direction.z * SPEED
+	if world.can_climb(position) and not (is_on_floor() and input.y >= 0.0 and not jump):
+		# Forward climbs up, or down when you look down.
+		velocity.y = -input.y * CLIMB_SPEED * (-1.0 if camera.rotation.x < -0.7 else 1.0)
+		if jump:
+			velocity.y = CLIMB_SPEED
+	elif not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	elif jump:
+		velocity.y = JUMP_VELOCITY
+	move_and_slide()
 
 
 func set_cheating(active: bool) -> void:
@@ -174,6 +199,9 @@ func set_cheating(active: bool) -> void:
 
 
 func fly_to_surface() -> void:
+	if Vector2(position.x, position.z).length() < 7.0:
+		# Not onto the roof of the safehouse, but in front of its door.
+		position = Vector3(0, 0, 10)
 	var height := maxf(world.air.hill_height(position.x, position.z), 0.0)
 	position.y = height + 3.0
 
@@ -209,7 +237,10 @@ func aim() -> Dictionary:
 
 
 func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
-	if not active or not _is_ground(hit) or not world.can_dig(hit.position):
+	if active and not hit.is_empty() and hit.collider is Forest:
+		_chop(hit, delta)
+		return
+	if not active or not _is_ground(hit) or not world.can_dig(_rock_point(hit)):
 		dig_progress = 0.0
 		return
 	var id := world.material_at(_rock_point(hit))
@@ -218,16 +249,32 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 		return
 	dig_progress = 0.0
 	# Aim slightly into the rock, so that each strike takes a proper bite.
-	var loot := world.dig(hit.position - hit.normal * 0.3)
+	var center: Vector3 = hit.position - hit.normal * 0.3
+	var loot := world.dig(center if world.can_dig(center) else _rock_point(hit))
 	for material: String in loot:
 		var drop: String = Ground.DATA[material].drop
 		if drop != "":
 			inventory[drop] += loot[material]
+	_throw_debris(hit, Ground.DATA[id].color)
+	changed.emit()
+
+
+func _chop(hit: Dictionary, delta: float) -> void:
+	dig_progress += delta / Forest.SECONDS_TO_CHOP * (4.0 if is_cheating else 1.0)
+	if dig_progress < 1.0:
+		return
+	dig_progress = 0.0
+	world.forest.chop(hit.shape)
+	inventory.wood += Forest.WOOD_PER_TREE
+	_throw_debris(hit, Color(0.4, 0.3, 0.2))
+	changed.emit()
+
+
+func _throw_debris(hit: Dictionary, color: Color) -> void:
 	_debris.global_position = hit.position + hit.normal * 0.2
 	_debris.direction = hit.normal
-	_debris.color = Ground.DATA[id].color
+	_debris.color = color
 	_debris.restart()
-	changed.emit()
 
 
 func use_tool() -> void:
@@ -243,9 +290,13 @@ func use_tool() -> void:
 			world.place_foundation(free)
 		changed.emit()
 		return
-	if hit.is_empty() or hit.collider is Machine:
+	if hit.is_empty() or (hit.collider is Machine and TOOLS[tool_index] != "pipe"):
 		return
-	if TOOLS[tool_index] == "fill":
+	if TOOLS[tool_index] == "pipe":
+		_place_pipe(hit)
+	elif TOOLS[tool_index] == "ladder":
+		_place_ladder(hit)
+	elif TOOLS[tool_index] == "fill":
 		_spray(hit)
 	else:
 		var cell := _target_cell(hit)
@@ -259,12 +310,18 @@ func use_tool() -> void:
 	changed.emit()
 
 
-## Takes down the machine or foundation under the crosshair and returns its material.
+## Takes down the machine, pipe, ladder or foundation under the crosshair and returns its material.
 func dismantle() -> void:
 	var target: Object = aim().get("collider")
 	if target is Machine:
 		_refund(target.refund())
 		world.remove_machine(target)
+	elif target is Pipe:
+		_refund(Pipe.COST)
+		world.remove_pipe(target)
+	elif target is Ladder:
+		_refund(Ladder.COST)
+		world.remove_ladder(target)
 	elif target is Foundation:
 		if world.remove_foundation(target):
 			_refund(FOUNDATION_COST)
@@ -273,9 +330,13 @@ func dismantle() -> void:
 	changed.emit()
 
 
-## Fills the generator under the crosshair with coal.
-func refuel() -> void:
-	var machine := aim().get("collider") as Machine
+## Opens the door or fills the generator under the crosshair with coal.
+func interact() -> void:
+	var target: Object = aim().get("collider")
+	if target is House.Door:
+		target.open()
+		return
+	var machine := target as Machine
 	if machine == null or machine.type != "generator":
 		return
 	var amount := minf(Machine.MAX_FUEL - machine.fuel, inventory.coal)
@@ -292,7 +353,7 @@ func _breathe(delta: float) -> void:
 	var found := world.air.room_at(head)
 	if found:
 		room = found
-	elif world.air.is_outside(Vector3i(head.floor())):
+	elif head.y > world.air.hill_height(head.x, head.z):
 		room = null
 	if room:
 		if not is_cheating:
@@ -305,17 +366,17 @@ func _breathe(delta: float) -> void:
 
 	if is_cheating:
 		return
-	var suffocating := 1.0 if oxygen < NO_OXYGEN else 0.0
-	var poisoned := clampf((poison - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
+	var suffocating := SUFFOCATION if oxygen < NO_OXYGEN else 0.0
+	var poisoned := POISONING * clampf((poison - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
 	var harm := maxf(suffocating, poisoned)
-	health = clampf(health + (-harm * DAMAGE if harm > 0.0 else HEALING) * delta, 0.0, MAX_HEALTH)
+	health = clampf(health + (-harm if harm > 0.0 else HEALING) * delta, 0.0, MAX_HEALTH)
 	if health <= 0.0:
 		is_dead = true
 		died.emit("Du bist erstickt." if suffocating > poisoned else "Das Gift hat dich umgebracht.")
 
 
 func _spray(hit: Dictionary) -> void:
-	if not _is_ground(hit) and not hit.collider is Foundation:
+	if not (_is_ground(hit) or hit.collider is Foundation or hit.collider is Pipe):
 		return
 	var point := _spray_point(hit)
 	if not world.can_fill(point) or _is_too_close(point):
@@ -339,11 +400,77 @@ func _is_too_close(point: Vector3) -> bool:
 
 
 func _is_ground(hit: Dictionary) -> bool:
-	return not hit.is_empty() and not (hit.collider is Machine or hit.collider is Foundation)
+	return not hit.is_empty() and hit.collider is VoxelTerrain
 
 
 func _rock_point(hit: Dictionary) -> Vector3:
 	return hit.position - hit.normal * 0.1
+
+
+## Steps through the directions for the next pipe: automatic, then all six.
+func turn_pipe() -> void:
+	var choices: Array[Vector3i] = [Vector3i.ZERO]
+	choices.append_array(Pipe.DIRECTIONS)
+	pipe_direction = choices[(choices.find(pipe_direction) + 1) % choices.size()]
+	if pipe_direction == Vector3i.ZERO:
+		message.emit("Rohr: folgt der Seite, auf die du zeigst")
+	else:
+		message.emit("Rohr: feste Richtung, die Vorschau zeigt wohin")
+
+
+func _place_pipe(hit: Dictionary) -> void:
+	var place := _pipe_place(hit)
+	if not world.can_place_pipe(place.cell):
+		message.emit("Hier ist kein Platz für ein Rohr.")
+	elif _pay(Pipe.COST):
+		world.place_pipe(place.cell, place.direction)
+	changed.emit()
+
+
+## Cell and direction for a new pipe. Pointing at a pipe continues it,
+## pointing at a turbine starts on its stub.
+func _pipe_place(hit: Dictionary) -> Dictionary:
+	if hit.collider is Machine and hit.collider.type == "turbine":
+		return {"cell": hit.collider.port(), "direction": Vector3i.UP}
+	var direction := pipe_direction
+	if direction == Vector3i.ZERO:
+		var axis: int = hit.normal.abs().max_axis_index()
+		direction[axis] = int(signf(hit.normal[axis]))
+	if hit.collider is Pipe:
+		return {"cell": hit.collider.cell + direction, "direction": direction}
+	var cell := Vector3i((hit.position + hit.normal * 0.5).floor())
+	# Pointing just past a pipe counts as pointing at it.
+	return {"cell": cell + direction if world.pipes.has(cell) else cell, "direction": direction}
+
+
+func _place_ladder(hit: Dictionary) -> void:
+	var place := _ladder_place(hit)
+	if place.is_empty():
+		message.emit("Leitern brauchen eine Wand.")
+	elif _pay(Ladder.COST):
+		world.place_ladder(place.position, place.normal)
+	changed.emit()
+
+
+## Position and normal for a new ladder, or empty if it doesn't fit here.
+## Looking at a ladder continues it, upwards or downwards like you look.
+func _ladder_place(hit: Dictionary) -> Dictionary:
+	if hit.is_empty() or hit.collider is Machine:
+		return {}
+	if hit.collider is Ladder:
+		var step := Vector3.UP if camera.rotation.x > -0.3 else Vector3.DOWN
+		var at: Vector3 = hit.collider.position
+		while world.has_ladder_at(at):
+			at += step * Ladder.LENGTH
+		var normal: Vector3 = hit.collider.basis.z
+		if at.distance_to(camera.global_position) > REACH or not world.is_open(at + normal * 0.4 + Vector3.UP * 0.5):
+			return {}
+		return {"position": at, "normal": normal}
+	if absf(hit.normal.y) > 0.7:
+		return {}
+	var flat := Vector3(hit.normal.x, 0, hit.normal.z).normalized()
+	var place := {"position": hit.position + flat * 0.12 + Vector3.DOWN * 0.5, "normal": flat}
+	return {} if world.has_ladder_at(place.position) else place
 
 
 ## The spot on the floor for a foundation: right at the crosshair, or straight below it
@@ -405,6 +532,28 @@ func _update_preview(hit: Dictionary) -> void:
 			_preview.mesh = _preview_ball
 			_preview.global_transform = Transform3D(Basis.IDENTITY, point)
 			_tint_preview(world.can_fill(point) and not _is_too_close(point))
+		"pipe":
+			if hit.is_empty():
+				return
+			var pipe := _pipe_place(hit)
+			_preview.visible = true
+			_preview.mesh = _preview_box
+			var thin := Vector3.ONE * Pipe.RADIUS * 2.0
+			thin[Vector3(pipe.direction).abs().max_axis_index()] = 1.0
+			_preview_box.size = thin
+			_preview.global_transform = Transform3D(Basis.IDENTITY, Vector3(pipe.cell) + Vector3.ONE * 0.5)
+			_tint_preview(world.can_place_pipe(pipe.cell))
+		"ladder":
+			var place := _ladder_place(hit)
+			if place.is_empty():
+				return
+			_preview.visible = true
+			_preview.mesh = _preview_box
+			_preview_box.size = Vector3(0.6, Ladder.LENGTH, 0.1)
+			_preview.global_transform = Transform3D(
+					Basis(Vector3.UP, atan2(place.normal.x, place.normal.z)),
+					place.position + Vector3.UP * Ladder.LENGTH / 2.0)
+			_tint_preview(true)
 		"foundation":
 			var spot := _floor_point(hit)
 			if spot == Vector3.INF:

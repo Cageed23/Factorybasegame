@@ -22,12 +22,13 @@ const SURFACE_POISON := 0.35
 ## Filter: cubic metres of poison removed per second.
 const FILTER_FLOW := 2.0
 
-const PIPE_LENGTH := 30.0
 
 var type: String
 var origin: Vector3i
 ## Coal in the generator.
 var fuel := 0.0
+## Turbine: true if pipes lead from its stub to the surface.
+var has_intake := false
 var powered := false:
 	set(value):
 		if value == powered:
@@ -63,14 +64,21 @@ func status() -> String:
 	var text: String = TYPES[type].name
 	if type == "generator":
 		return "%s: %d von %d Kohle · E nachfüllen" % [text, ceili(fuel), int(MAX_FUEL)]
+	if type == "turbine" and not has_intake:
+		return text + ": braucht Rohre bis über die Oberfläche"
 	return text + (" läuft" if powered else ": kein Strom")
+
+
+## The cell where a turbine's first pipe goes.
+func port() -> Vector3i:
+	return origin + Vector3i(0, SIZE.y, 0)
 
 
 ## Moves air while the machine has power.
 func work(room: Air.Room, delta: float) -> void:
 	if not powered or room == null:
 		return
-	if type == "turbine" and room.oxygen_share() < 0.95:
+	if type == "turbine" and has_intake and room.oxygen_share() < 0.95:
 		room.add_oxygen(TURBINE_FLOW * delta)
 		room.add_poison(TURBINE_FLOW * SURFACE_POISON * delta)
 	elif type == "filter":
@@ -107,8 +115,8 @@ func _build() -> void:
 		_rotor.position = Vector3(0, 0.75, 0.88)
 		_rotor.rotation.x = PI / 2.0
 		if type == "turbine":
-			# The pipe runs through the rock up to the surface.
-			_cylinder(self, 0.4, PIPE_LENGTH, Vector3(0, 1.3 + PIPE_LENGTH / 2.0, -0.2), dark)
+			# The stub for the air pipe, see port().
+			_cylinder(self, Pipe.RADIUS * 1.25, 0.72, Vector3(-0.5, 1.6, -0.5), dark)
 		else:
 			_cylinder(self, 0.16, 0.8, Vector3(0.45, 1.55, -0.45), dark)
 	var blade := _metal(Color(0.62, 0.64, 0.62))
