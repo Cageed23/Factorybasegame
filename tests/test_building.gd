@@ -89,6 +89,50 @@ func _run() -> void:
 	player.dismantle()
 	_check(is_equal_approx(player.inventory.stone, 10.0), "Abbauen gibt Material zurück")
 
+	# The foundation goes where the crosshair points, or to the nearest free place.
+	var beside := Vector3(2.4, FLOOR, 0.6)
+	_check(world.nearest_foundation_cell(beside) == Vector3i(2, FLOOR, 0), "Freier Platz am Fadenkreuz wird genommen")
+	_check(world.nearest_foundation_cell(Vector3(1.8, FLOOR, 0.5)) == Vector3i(2, FLOOR, 0), "Belegter Platz rutscht nach rechts")
+	_check(world.nearest_foundation_cell(Vector3(0.5, FLOOR, 1.9)) == Vector3i(0, FLOOR, 2), "Belegter Platz rutscht nach vorn")
+	_check(world.nearest_foundation_cell(Vector3(30, FLOOR, 30)) == World.NO_CELL, "Im Fels gibt es keinen Platz")
+	# Sweep the view: the preview must stay close to the crosshair everywhere in the cave.
+	player.position = Vector3(-2.0, FLOOR + 0.3, 2.5)
+	var shown := 0
+	var far := 0
+	for turn in 16:
+		for tilt: float in [-1.2, -0.8, -0.5, -0.2, 0.0]:
+			player.rotation.y = turn * TAU / 16.0
+			player.camera.rotation.x = tilt
+			await physics_frame
+			var target := player._floor_point(player.aim())
+			if target == Vector3.INF:
+				continue
+			var cell := world.nearest_foundation_cell(target)
+			if cell != World.NO_CELL:
+				shown += 1
+				var middle := Vector3(cell) + Vector3(0.5, 0, 0.5)
+				if Vector2(middle.x - target.x, middle.z - target.z).length() > 2.5:
+					far += 1
+	print("        %d von 80 Blickrichtungen mit Platz, %d davon weiter als 2,5 m weg" % [shown, far])
+	_check(shown >= 70 and far <= 8, "Vorschau bleibt am Fadenkreuz")
+
+	# Cheat mode: free, unhurt and through solid rock.
+	player.inventory = {"stone": 0.0, "iron": 0.0, "coal": 0.0}
+	player.set_cheating(true)
+	_check(player._pay({"iron": 500}) and player.inventory.iron == 0.0, "Cheat: Bauen kostet nichts")
+	player.fly_to_surface()
+	await _wait(5)
+	_check(world.air.is_outside(Vector3i(player.position.floor())), "Cheat: An der Oberfläche")
+	await _wait(120)
+	_check(player.poison == 1.0 and player.health == Player.MAX_HEALTH, "Cheat: Gift schadet nicht")
+	player.position = Vector3(0, -10, 0)
+	player.set_cheating(false)
+	for i in 600:
+		await physics_frame
+		if world.is_ready_around(player.position) and player.is_on_floor():
+			break
+	_check(player.is_on_floor() and world.is_open(player.camera.global_position), "Cheat aus: nicht im Fels stecken geblieben (%.1f)" % player.position.y)
+
 	print("FEHLER: %d" % _failed if _failed else "ALLE TESTS OK")
 	quit(1 if _failed else 0)
 

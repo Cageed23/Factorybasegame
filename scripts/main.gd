@@ -6,6 +6,7 @@ var player := Player.new()
 var hud := Hud.new()
 
 var _environment := Environment.new()
+var _sun := DirectionalLight3D.new()
 
 
 func _ready() -> void:
@@ -13,7 +14,6 @@ func _ready() -> void:
 	add_child(world)
 
 	player.world = world
-	player.position = Vector3(0.5, WorldGenerator.START_FLOOR + 0.3, 2.5)
 	add_child(player)
 
 	# Emergency light of the start room.
@@ -34,12 +34,21 @@ func _ready() -> void:
 ## Poison gas shows as thick yellow-green fog.
 func _process(delta: float) -> void:
 	var blend := minf(delta * 2.0, 1.0)
-	_environment.fog_density = lerpf(_environment.fog_density, lerpf(0.018, 0.09, player.poison), blend)
+	var outside := player.room == null
+	var density := 0.022 if outside else lerpf(0.018, 0.09, player.poison)
+	_environment.fog_density = lerpf(_environment.fog_density, density, blend)
+	# The dim sun only shines outside, it would light the caves through the rock.
+	_sun.visible = outside
 	_environment.fog_light_color = _environment.fog_light_color.lerp(
 			Color(0.16, 0.17, 0.08).lerp(Color(0.34, 0.36, 0.14), player.poison), blend)
 
 
 func _create_environment() -> void:
+	_sun.light_color = Color(0.95, 0.85, 0.5)
+	_sun.light_energy = 0.8
+	_sun.rotation = Vector3(-0.6, 0.7, 0)
+	_sun.visible = false
+	add_child(_sun)
 	var environment := _environment
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.34, 0.36, 0.14)

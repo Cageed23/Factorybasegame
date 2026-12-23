@@ -60,7 +60,12 @@ func _init(generator: WorldGenerator) -> void:
 
 
 func is_outside(cell: Vector3i) -> bool:
-	return cell.y > _generator.hill_height(cell.x, cell.z)
+	return cell.y > hill_height(cell.x, cell.z)
+
+
+## Height of the natural surface.
+func hill_height(x: float, z: float) -> float:
+	return _generator.hill_height(x, z)
 
 
 ## The room at a point, or null if there is none (in rock or outside).

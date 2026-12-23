@@ -27,7 +27,7 @@ func _run() -> void:
 	print("        Starthöhle: %d m³" % room.volume())
 	_check(_matches_ground(world, room), "Luft kennt genau die offenen Stellen")
 
-	var seconds := (player.oxygen - Player.MIN_OXYGEN) * room.volume() / Player.BREATHING
+	var seconds := player.oxygen * room.volume() / Player.BREATHING
 	print("        Ohne Technik reicht die Luft %d Sekunden" % seconds)
 	_check(seconds > 180.0 and seconds < 600.0, "Startluft reicht einige Minuten")
 
@@ -98,6 +98,12 @@ func _run() -> void:
 	player.health = 50.0
 	await _wait(60)
 	_check(player.health > 51.0, "Gute Luft heilt")
+	# As long as the gauge shows anything, nobody suffocates.
+	below.oxygen = below.volume() * 0.02
+	player.health = 50.0
+	await _wait(60)
+	_check(player.oxygen > Player.NO_OXYGEN and player.health >= 50.0, "Mit Restsauerstoff erstickst du nicht")
+	player.health = 50.0
 	below.oxygen = 0.0
 	await _wait(60)
 	_check(player.health < 50.0, "Ohne Sauerstoff verlierst du Gesundheit")

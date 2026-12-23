@@ -5,6 +5,10 @@ extends Node3D
 const VIEW_DISTANCE := 64
 const DIG_RADIUS := 1.2
 const FILL_RADIUS := 1.1
+## How many metres a blocked foundation may move to find a free place.
+const SNAP_RANGE := 3
+## Stands for "there is no suitable cell".
+const NO_CELL := Vector3i.MAX
 ## Rock below this height can't be dug.
 const BOTTOM := -64.0
 
@@ -138,6 +142,35 @@ func foundation_cell_at(point: Vector3) -> Vector3i:
 	return cell
 
 
+## The free place for a foundation that is closest to a spot on the floor.
+## The cell at the spot itself wins. If it is blocked, places next to
+## existing foundations are preferred. Returns NO_CELL if nothing is near.
+func nearest_foundation_cell(point: Vector3) -> Vector3i:
+	var wanted := foundation_cell_at(point)
+	if can_place_foundation(wanted):
+		return wanted
+	var best := NO_CELL
+	var best_score := INF
+	for z in range(-SNAP_RANGE, SNAP_RANGE + 1):
+		for x in range(-SNAP_RANGE, SNAP_RANGE + 1):
+			var column := Vector3(wanted) + Vector3(x + 0.5, 0, z + 0.5)
+			var cell := foundation_cell_at(column)
+			var score := Vector2(column.x - point.x, column.z - point.z).length()
+			if not _touches_foundation(cell):
+				score += 1.0
+			if score < best_score and can_place_foundation(cell):
+				best = cell
+				best_score = score
+	return best
+
+
+func _touches_foundation(cell: Vector3i) -> bool:
+	for side: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
+		if foundations.has(cell + side):
+			return true
+	return false
+
+
 ## Needs a dug-out room above, and ground below or a foundation next to it.
 func can_place_foundation(cell: Vector3i) -> bool:
 	for height in [-1, 0, 1]:
@@ -150,10 +183,7 @@ func can_place_foundation(cell: Vector3i) -> bool:
 		return false
 	if not is_open(middle + Vector3.DOWN * 1.0):
 		return true
-	for side: Vector3i in [Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]:
-		if foundations.has(cell + side):
-			return true
-	return false
+	return _touches_foundation(cell)
 
 
 func place_foundation(cell: Vector3i) -> Foundation:

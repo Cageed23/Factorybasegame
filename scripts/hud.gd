@@ -15,6 +15,7 @@ var _room := Label.new()
 var _warning := Label.new()
 var _danger := ColorRect.new()
 var _death := Label.new()
+var _cheats := Label.new()
 var _slots: Array[Label] = []
 var _message_time := 0.0
 
@@ -68,10 +69,16 @@ func _ready() -> void:
 	var help := Label.new()
 	help.text = "WASD laufen · Leertaste springen · Linksklick benutzen\n" \
 			+ "1–6 oder Mausrad: Werkzeug · X Gebautes abbauen\n" \
-			+ "E Generator befüllen · Esc Maus frei"
+			+ "E Generator befüllen · F1 Cheats · Esc Maus frei"
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	help.modulate.a = 0.7
 	_add(root, help, Control.PRESET_TOP_RIGHT, 20)
+
+	_cheats.text = "CHEAT-MODUS: unverwundbar, Bauen kostenlos\nLeertaste hoch · Umschalt runter · F2 Oberfläche · F3 Bunker"
+	_cheats.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cheats.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
+	_add(root, _cheats, Control.PRESET_TOP_RIGHT, 20)
+	_cheats.position.y = 125
 
 	_message.add_theme_font_size_override("font_size", 20)
 	_message.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
@@ -124,8 +131,10 @@ func _update_air() -> void:
 		_warning.text = "Leck zur Oberfläche! Mit Spritzbeton abdichten."
 	elif player.poison > Player.MAX_POISON:
 		_warning.text = "Gift in der Luft!"
-	elif player.oxygen < Player.MIN_OXYGEN:
-		_warning.text = "Zu wenig Sauerstoff!"
+	elif player.oxygen < Player.NO_OXYGEN:
+		_warning.text = "Kein Sauerstoff! Du erstickst!"
+	elif player.oxygen < Player.LOW_OXYGEN:
+		_warning.text = "Der Sauerstoff wird knapp!"
 	else:
 		_warning.text = ""
 	_danger.color.a = 0.55 * (1.0 - player.health / Player.MAX_HEALTH)
@@ -172,6 +181,7 @@ func show_message(text: String, seconds := 3.0) -> void:
 
 
 func _refresh() -> void:
+	_cheats.visible = player.is_cheating
 	var lines: PackedStringArray = []
 	for item: String in ITEM_NAMES:
 		lines.append("%s: %d" % [ITEM_NAMES[item], int(player.inventory[item])])

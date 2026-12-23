@@ -10,6 +10,8 @@ const SPEED := 5.0
 const JUMP_VELOCITY := 7.2
 const GRAVITY := 20.0
 const REACH := 6.0
+const FLY_SPEED := 14.0
+const START := Vector3(0.5, WorldGenerator.START_FLOOR + 0.3, 2.5)
 const MOUSE_SENSITIVITY := 0.0023
 const FOUNDATION_COST := {"stone": 4}
 const TOOLS := ["dig", "fill", "foundation", "generator", "turbine", "filter"]
@@ -18,8 +20,10 @@ const TOOL_NAMES := ["Abbauhammer", "Spritzbeton", "Foundation", "Generator", "L
 const MAX_HEALTH := 100.0
 ## Oxygen the player uses, in cubic metres per second.
 const BREATHING := 0.6
-## Below this share of oxygen and above this share of poison it gets dangerous.
-const MIN_OXYGEN := 0.4
+## Below this share of oxygen a warning appears. Only a complete lack does harm.
+const LOW_OXYGEN := 0.25
+const NO_OXYGEN := 0.005
+## Above this share of poison it gets dangerous.
 const MAX_POISON := 0.15
 ## Health lost per second at worst, and won back in good air.
 const DAMAGE := 7.0
@@ -36,10 +40,15 @@ var oxygen := 1.0
 var poison := 0.0
 var room: Air.Room
 var is_dead := false
+## Cheat mode for testing: fly through rock, no damage, free building, fast digging.
+var is_cheating := false
 ## What the crosshair points at: a material or a machine.
 var aimed_name := ""
 var camera := Camera3D.new()
 
+## Where the player last stood in the open, to get out of the rock after flying.
+var _last_open := START
+var _collision := CollisionShape3D.new()
 var _preview := MeshInstance3D.new()
 var _preview_box := BoxMesh.new()
 var _preview_ball := SphereMesh.new()
@@ -48,12 +57,12 @@ var _debris := CPUParticles3D.new()
 
 
 func _ready() -> void:
-	var shape := CollisionShape3D.new()
-	shape.shape = CapsuleShape3D.new()
-	shape.shape.radius = 0.35
-	shape.shape.height = 1.75
-	shape.position.y = 0.875
-	add_child(shape)
+	position = START
+	_collision.shape = CapsuleShape3D.new()
+	_collision.shape.radius = 0.35
+	_collision.shape.height = 1.75
+	_collision.position.y = 0.875
+	add_child(_collision)
 
 	camera.position.y = 1.6
 	camera.fov = 80.0
@@ -108,25 +117,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			dismantle()
 		elif event.physical_keycode == KEY_E:
 			refuel()
+		elif event.keycode == KEY_F1:
+			set_cheating(not is_cheating)
+		elif event.keycode == KEY_F2 and is_cheating:
+			fly_to_surface()
+		elif event.keycode == KEY_F3 and is_cheating:
+			position = START
 		elif event.keycode >= KEY_1 and event.keycode < KEY_1 + TOOLS.size():
 			select_tool(event.keycode - KEY_1)
 
 
 func _physics_process(delta: float) -> void:
-	if is_dead or not world.is_ready_around(global_position):
+	if is_dead or not (is_cheating or world.is_ready_around(global_position)):
 		return
 	var input := Vector2.ZERO
 	if _has_mouse():
 		input.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		input.y = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	var direction := basis * Vector3(input.x, 0, input.y).normalized()
-	velocity.x = direction.x * SPEED
-	velocity.z = direction.z * SPEED
-	if not is_on_floor():
-		velocity.y -= GRAVITY * delta
-	elif _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE):
-		velocity.y = JUMP_VELOCITY
-	move_and_slide()
+	if is_cheating:
+		_fly(direction, delta)
+	else:
+		velocity.x = direction.x * SPEED
+		velocity.z = direction.z * SPEED
+		if not is_on_floor():
+			velocity.y -= GRAVITY * delta
+		elif _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE):
+			velocity.y = JUMP_VELOCITY
+		move_and_slide()
 	_breathe(delta)
 
 	var using_hammer: bool = TOOLS[tool_index] == "dig"
@@ -141,6 +159,40 @@ func _physics_process(delta: float) -> void:
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	update_dig(digging, hit, delta)
 	_update_preview(hit)
+
+
+func set_cheating(active: bool) -> void:
+	is_cheating = active
+	# Without a body the player passes through rock.
+	_collision.disabled = active
+	velocity = Vector3.ZERO
+	if active:
+		health = MAX_HEALTH
+	elif not _fits(position):
+		position = _last_open
+	changed.emit()
+
+
+func fly_to_surface() -> void:
+	var height := maxf(world.air.hill_height(position.x, position.z), 0.0)
+	position.y = height + 3.0
+
+
+func _fly(direction: Vector3, delta: float) -> void:
+	if _has_mouse():
+		direction.y = float(Input.is_physical_key_pressed(KEY_SPACE)) \
+				- float(Input.is_physical_key_pressed(KEY_SHIFT))
+	position += direction * FLY_SPEED * delta
+	if _fits(position):
+		_last_open = position
+
+
+## True if the player's whole body is in the open.
+func _fits(at: Vector3) -> bool:
+	for height: float in [0.5, 1.0, 1.7]:
+		if not world.is_open(at + Vector3.UP * height):
+			return false
+	return true
 
 
 func select_tool(index: int) -> void:
@@ -161,7 +213,7 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 		dig_progress = 0.0
 		return
 	var id := world.material_at(_rock_point(hit))
-	dig_progress += delta / Ground.DATA[id].seconds
+	dig_progress += delta / Ground.DATA[id].seconds * (4.0 if is_cheating else 1.0)
 	if dig_progress < 1.0:
 		return
 	dig_progress = 0.0
@@ -180,20 +232,23 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 
 func use_tool() -> void:
 	var hit := aim()
+	if TOOLS[tool_index] == "foundation":
+		var spot := _floor_point(hit)
+		if spot == Vector3.INF:
+			return
+		var free := world.nearest_foundation_cell(spot)
+		if free == World.NO_CELL:
+			message.emit("Hier fehlt Platz: Hebe den Raum erst aus, etwa 2 Meter hoch.")
+		elif _pay(FOUNDATION_COST):
+			world.place_foundation(free)
+		changed.emit()
+		return
 	if hit.is_empty() or hit.collider is Machine:
 		return
 	if TOOLS[tool_index] == "fill":
 		_spray(hit)
-		return
-	var cell := _target_cell(hit)
-	if TOOLS[tool_index] == "foundation":
-		if not world.can_place_foundation(cell):
-			message.emit("Hier fehlt Platz: Hebe den Raum erst aus, etwa 2 Meter hoch.")
-		elif _is_in_the_way(cell, Vector3i.ONE):
-			message.emit("Du stehst im Weg.")
-		elif _pay(FOUNDATION_COST):
-			world.place_foundation(cell)
 	else:
+		var cell := _target_cell(hit)
 		var type: String = TOOLS[tool_index]
 		if not world.can_place_machine(cell):
 			message.emit("Braucht 2×2 Foundations und 2 Meter freie Höhe.")
@@ -240,14 +295,17 @@ func _breathe(delta: float) -> void:
 	elif world.air.is_outside(Vector3i(head.floor())):
 		room = null
 	if room:
-		room.add_oxygen(-BREATHING * delta)
+		if not is_cheating:
+			room.add_oxygen(-BREATHING * delta)
 		oxygen = room.oxygen_share()
 		poison = room.poison_share()
 	else:
 		oxygen = 1.0
 		poison = 1.0
 
-	var suffocating := clampf((MIN_OXYGEN - oxygen) / MIN_OXYGEN, 0.0, 1.0)
+	if is_cheating:
+		return
+	var suffocating := 1.0 if oxygen < NO_OXYGEN else 0.0
 	var poisoned := clampf((poison - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
 	var harm := maxf(suffocating, poisoned)
 	health = clampf(health + (-harm * DAMAGE if harm > 0.0 else HEALING) * delta, 0.0, MAX_HEALTH)
@@ -262,10 +320,12 @@ func _spray(hit: Dictionary) -> void:
 	var point := _spray_point(hit)
 	if not world.can_fill(point) or _is_too_close(point):
 		message.emit("Zu nah an dir oder an einer Maschine.")
-	elif inventory.stone < 6.0:
+	elif inventory.stone < 6.0 and not is_cheating:
 		message.emit("Du brauchst mindestens 6 Gestein.")
 	else:
-		inventory.stone = maxf(inventory.stone - world.fill(point), 0.0)
+		var used := world.fill(point)
+		if not is_cheating:
+			inventory.stone = maxf(inventory.stone - used, 0.0)
 		changed.emit()
 
 
@@ -286,30 +346,34 @@ func _rock_point(hit: Dictionary) -> Vector3:
 	return hit.position - hit.normal * 0.1
 
 
-## The grid cell the selected building would go to.
+## The spot on the floor for a foundation: right at the crosshair, or straight below it
+## when you look at a wall, a machine or into the distance. INF if there is no floor.
+func _floor_point(hit: Dictionary) -> Vector3:
+	var start := camera.global_position - camera.global_basis.z * REACH
+	if not hit.is_empty():
+		if hit.normal.y > 0.6 and not hit.collider is Machine:
+			return hit.position
+		start = hit.position + hit.normal * 0.4
+	var query := PhysicsRayQueryParameters3D.create(
+			start, start + Vector3.DOWN * REACH, 0xFFFFFFFF, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(query).get("position", Vector3.INF)
+
+
+## The grid cell the selected machine would go to.
 func _target_cell(hit: Dictionary) -> Vector3i:
-	if not hit.collider is Foundation:
-		return world.foundation_cell_at(hit.position)
-	var cell: Vector3i = hit.collider.cell
-	if TOOLS[tool_index] == "foundation":
-		# Looking at a plate continues the floor in the direction you look.
-		var forward := -camera.global_basis.z
-		if absf(forward.x) > absf(forward.z):
-			cell.x += int(signf(forward.x))
-		else:
-			cell.z += int(signf(forward.z))
-	return cell
+	if hit.collider is Foundation:
+		return hit.collider.cell
+	return world.foundation_cell_at(hit.position)
 
 
-## A foundation under the feet is fine, it only lifts the player a little.
 func _is_in_the_way(cell: Vector3i, size: Vector3i) -> bool:
-	if size == Vector3i.ONE:
-		return false
 	return AABB(Vector3(cell), Vector3(size)).intersects(
 			AABB(global_position - Vector3(0.35, 0, 0.35), Vector3(0.7, 1.75, 0.7)))
 
 
 func _pay(cost: Dictionary) -> bool:
+	if is_cheating:
+		return true
 	for item: String in cost:
 		if inventory[item] < cost[item]:
 			message.emit("Nicht genug Material: " + Hud.cost_text(cost))
@@ -329,22 +393,36 @@ func _has_mouse() -> bool:
 
 
 func _update_preview(hit: Dictionary) -> void:
-	_preview.visible = tool_index > 0 and not hit.is_empty() and not hit.collider is Machine
-	if not _preview.visible:
-		return
-	if TOOLS[tool_index] == "fill":
-		var point := _spray_point(hit)
-		_preview.mesh = _preview_ball
-		_preview.global_transform = Transform3D(Basis.IDENTITY, point)
-		_tint_preview(world.can_fill(point) and not _is_too_close(point))
-		return
+	_preview.visible = false
+	match TOOLS[tool_index]:
+		"dig":
+			pass
+		"fill":
+			if hit.is_empty() or hit.collider is Machine:
+				return
+			var point := _spray_point(hit)
+			_preview.visible = true
+			_preview.mesh = _preview_ball
+			_preview.global_transform = Transform3D(Basis.IDENTITY, point)
+			_tint_preview(world.can_fill(point) and not _is_too_close(point))
+		"foundation":
+			var spot := _floor_point(hit)
+			if spot == Vector3.INF:
+				return
+			var free := world.nearest_foundation_cell(spot)
+			var ok := free != World.NO_CELL
+			_show_box(free if ok else world.foundation_cell_at(spot), Vector3(1.0, 0.15, 1.0), ok)
+		_:
+			if hit.is_empty() or hit.collider is Machine:
+				return
+			var cell := _target_cell(hit)
+			_show_box(cell, Vector3(Machine.SIZE),
+					world.can_place_machine(cell) and not _is_in_the_way(cell, Machine.SIZE))
+
+
+func _show_box(cell: Vector3i, size: Vector3, ok: bool) -> void:
+	_preview.visible = true
 	_preview.mesh = _preview_box
-	var cell := _target_cell(hit)
-	var size := Vector3(1.0, 0.15, 1.0)
-	var ok := world.can_place_foundation(cell)
-	if TOOLS[tool_index] != "foundation":
-		size = Vector3(Machine.SIZE)
-		ok = world.can_place_machine(cell) and not _is_in_the_way(cell, Machine.SIZE)
 	_preview_box.size = size + Vector3.ONE * 0.02
 	_preview.global_transform = Transform3D(Basis.IDENTITY,
 			Vector3(cell) + size / 2.0 + Vector3.UP * Foundation.TOP)

@@ -23,14 +23,23 @@ Alle Grafiken sind Platzhalter.
 | X | Maschine oder Foundation abbauen, Material kommt zurück |
 | E | Generator mit Kohle befüllen |
 | R | nach dem Tod neu anfangen |
+| F1 | Cheat-Modus zum Testen an und aus |
 | Esc | Maus freigeben |
 
 Foundations brauchen einen ausgehobenen Raum von etwa zwei Metern Höhe. Maschinen brauchen
 2×2 Foundations und zwei Meter freie Höhe.
 
+Foundations liegen immer am Fadenkreuz. Ist die Stelle belegt, rutschen sie an den
+nächsten freien Platz.
+
+**Cheat-Modus (F1):** Du fliegst durch Gestein, bist unverwundbar, gräbst schneller und
+baust kostenlos. Leertaste steigt, Umschalt sinkt, F2 bringt dich an die Oberfläche,
+F3 zurück in den Bunker.
+
 ## Überleben
 
 - Jede Höhle hat eine begrenzte Menge Sauerstoff. Du verbrauchst ihn, und Graben verdünnt ihn.
+  Erst wenn er ganz leer ist, erstickst du.
 - Die **Luftturbine** holt Luft von der Oberfläche. Die enthält aber auch Gift.
 - Der **Luftfilter** entfernt das Gift.
 - Der **Generator** versorgt beide mit Strom, solange er Kohle hat. Reicht der Strom nicht,
