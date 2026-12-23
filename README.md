@@ -3,8 +3,8 @@
 Ein Überlebensspiel in der Ego-Perspektive: Die Oberfläche ist giftig, also gräbst du
 dir unter der Erde einen Bunker und baust ihn zur Fabrik aus.
 
-**Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Foundations und
-Maschinen funktionieren. Luft, Wasser, Förderbänder und Speichern gibt es noch nicht.
+**Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Bauen, Strom
+und Luft funktionieren. Wasser, Förderbänder und Speichern gibt es noch nicht.
 Alle Grafiken sind Platzhalter.
 
 ## Projekt öffnen
@@ -19,12 +19,24 @@ Alle Grafiken sind Platzhalter.
 | --- | --- |
 | WASD, Leertaste | laufen, springen |
 | Linksklick | Werkzeug benutzen (zum Abbauen gedrückt halten) |
-| 1–4 oder Mausrad | Werkzeug wählen |
+| 1–6 oder Mausrad | Werkzeug wählen |
 | X | Maschine oder Foundation abbauen, Material kommt zurück |
+| E | Generator mit Kohle befüllen |
+| R | nach dem Tod neu anfangen |
 | Esc | Maus freigeben |
 
 Foundations brauchen einen ausgehobenen Raum von etwa zwei Metern Höhe. Maschinen brauchen
 2×2 Foundations und zwei Meter freie Höhe.
+
+## Überleben
+
+- Jede Höhle hat eine begrenzte Menge Sauerstoff. Du verbrauchst ihn, und Graben verdünnt ihn.
+- Die **Luftturbine** holt Luft von der Oberfläche. Die enthält aber auch Gift.
+- Der **Luftfilter** entfernt das Gift.
+- Der **Generator** versorgt beide mit Strom, solange er Kohle hat. Reicht der Strom nicht,
+  stehen die zuletzt gebauten Maschinen still.
+- Gräbst du bis zur Oberfläche, strömt Gift ein. Mit **Spritzbeton** dichtest du Lecks ab
+  und trennst Höhlen voneinander.
 
 ## Wo steht was?
 
@@ -34,9 +46,10 @@ Foundations brauchen einen ausgehobenen Raum von etwa zwei Metern Höhe. Maschin
 | `shaders/rock.gdshader` | Aussehen des Gesteins |
 | `scripts/world_generator.gd` | Form der Welt: Oberfläche und Starthöhle |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |
+| `scripts/air.gd` | Sauerstoff, Gift und Lecks in den Höhlen |
 | `scripts/foundation.gd` | Bodenplatten |
-| `scripts/machine.gd` | Maschinen: Kosten und Aussehen |
-| `scripts/player.gd` | Laufen, Zielen, Abbauen, Bauen |
+| `scripts/machine.gd` | Maschinen: Kosten, Strom, Wirkung und Aussehen |
+| `scripts/player.gd` | Laufen, Atmen, Abbauen, Bauen |
 | `scripts/hud.gd` | Anzeige auf dem Bildschirm |
 
 ## Erste Schritte zum Mitprogrammieren
@@ -48,11 +61,14 @@ Immer nur eine Sache ändern, speichern und mit F5 ausprobieren.
    Das heißt, ein Viertel des Gesteins ist Eisenerz.
 3. **Größere Bissen:** In `world.gd` den Wert `DIG_RADIUS` von `1.2` auf `2.0` setzen.
    Jeder Schlag gräbt dann ein größeres Loch.
+4. **Mehr Zeit zum Atmen:** In `player.gd` den Wert `BREATHING` von `0.6` auf `0.3` setzen.
+   Du verbrauchst dann nur halb so viel Sauerstoff.
 
 ## Tests
 
 ```
 godot --headless --path . --script res://tests/test_building.gd
+godot --headless --path . --script res://tests/test_air.gd
 ```
 
 ## Verwendete Software

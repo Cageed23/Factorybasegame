@@ -50,13 +50,16 @@ func _run() -> void:
 			_check(world.place_foundation(spot + Vector3i(x, 0, z)) != null, "Foundation gelegt")
 	_check(world.place_foundation(spot) == null, "Doppelte Foundation abgelehnt")
 	var generator := world.place_machine("generator", spot)
+	await _wait(2)
 	_check(generator != null and generator.powered, "Generator läuft")
 	_check(world.place_machine("filter", spot) == null, "Besetzter Platz abgelehnt")
 	_check(not world.remove_foundation(world.foundations[spot]), "Foundation unter Maschine geschützt")
 
 	var filter := world.place_machine("filter", Vector3i(0, FLOOR, 0))
+	await _wait(2)
 	_check(filter != null and filter.powered, "Luftfilter hat Strom")
 	world.remove_machine(generator)
+	await _wait(2)
 	_check(not filter.powered, "Ohne Generator kein Strom")
 	_check(world.remove_foundation(world.foundations[spot]), "Freie Foundation lässt sich abbauen")
 

@@ -5,12 +5,14 @@ const STONE := "stone"
 const DIRT := "dirt"
 const IRON := "iron"
 const COAL := "coal"
+const CONCRETE := "concrete"
 
 ## seconds = time per strike, drop = item that lands in the inventory.
 const DATA := {
 	STONE: {"name": "Gestein", "seconds": 0.45, "drop": "stone", "color": Color(0.45, 0.41, 0.37)},
 	DIRT: {"name": "Verseuchte Erde", "seconds": 0.25, "drop": "", "color": Color(0.30, 0.25, 0.12)},
 	IRON: {"name": "Eisenerz", "seconds": 0.8, "drop": "iron", "color": Color(0.62, 0.27, 0.11)},
+	CONCRETE: {"name": "Spritzbeton", "seconds": 0.35, "drop": "stone", "color": Color(0.46, 0.48, 0.49)},
 	COAL: {"name": "Kohle", "seconds": 0.6, "drop": "coal", "color": Color(0.05, 0.05, 0.06)},
 }
 
@@ -28,7 +30,7 @@ var _iron := VeinField.new(36, IRON_SHARE)
 var _coal := VeinField.new(24, COAL_SHARE)
 
 
-## The same rules are in shaders/rock.gdshader, so what you see is what you dig.
+## Material of untouched ground. The same rules are in shaders/rock.gdshader, so what you see is what you dig.
 func material_at(point: Vector3) -> String:
 	if point.y > DIRT_HEIGHT:
 		return DIRT

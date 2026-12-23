@@ -47,8 +47,12 @@ func _generate_block(buffer: VoxelBuffer, origin: Vector3i, _lod: int) -> void:
 				buffer.set_voxel_f(distance, x, y, z, VoxelBuffer.CHANNEL_SDF)
 
 
+func hill_height(x: float, z: float) -> float:
+	return _hills.get_noise_2d(x, z) * HILL_HEIGHT
+
+
 func distance_at(point: Vector3) -> float:
-	var above_ground := point.y - _hills.get_noise_2d(point.x, point.z) * HILL_HEIGHT
+	var above_ground := point.y - hill_height(point.x, point.z)
 	var outside := (point - START_CENTER).abs() - START_SIZE
 	var to_cave := outside.max(Vector3.ZERO).length() + minf(outside[outside.max_axis_index()], 0.0)
 	# Rough walls and ceiling, but a floor that is easy to build on.

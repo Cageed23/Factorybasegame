@@ -5,6 +5,8 @@ var world := World.new()
 var player := Player.new()
 var hud := Hud.new()
 
+var _environment := Environment.new()
+
 
 func _ready() -> void:
 	_create_environment()
@@ -24,13 +26,21 @@ func _ready() -> void:
 
 	hud.player = player
 	add_child(hud)
-	hud.show_message("Hebe einen Raum aus, lege Foundations und stelle Generator und Luftfilter auf.", 10.0)
+	hud.show_message("Dein Sauerstoff geht zur Neige. Sammle Eisen und Kohle und baue Generator, Luftturbine und Luftfilter.", 14.0)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+## Poison gas shows as thick yellow-green fog.
+func _process(delta: float) -> void:
+	var blend := minf(delta * 2.0, 1.0)
+	_environment.fog_density = lerpf(_environment.fog_density, lerpf(0.018, 0.09, player.poison), blend)
+	_environment.fog_light_color = _environment.fog_light_color.lerp(
+			Color(0.16, 0.17, 0.08).lerp(Color(0.34, 0.36, 0.14), player.poison), blend)
+
+
 func _create_environment() -> void:
-	var environment := Environment.new()
+	var environment := _environment
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.34, 0.36, 0.14)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

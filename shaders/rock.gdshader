@@ -14,11 +14,22 @@ uniform vec3 stone_color : source_color;
 uniform vec3 dirt_color : source_color;
 uniform vec3 iron_color : source_color;
 uniform vec3 coal_color : source_color;
+uniform vec3 concrete_color : source_color;
 
 varying vec3 world_position;
 varying vec3 world_normal;
+// How much of the surface is sprayed concrete. The terrain paints it as texture 1.
+varying float concrete;
+
+vec4 unpack_bytes(float packed) {
+	uint bits = floatBitsToUint(packed);
+	return vec4(uvec4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & uvec4(255u));
+}
 
 void vertex() {
+	vec4 indices = unpack_bytes(CUSTOM1.x);
+	vec4 weights = unpack_bytes(CUSTOM1.y);
+	concrete = dot(weights, vec4(equal(indices, vec4(1.0)))) / max(dot(weights, vec4(1.0)), 1.0);
 	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
@@ -49,6 +60,11 @@ void fragment() {
 	vec3 color = mix(stone_color, dirt_color, dirt);
 	color = mix(color, coal_color, coal);
 	color = mix(color, iron_color, iron);
+	float sprayed = smoothstep(0.35, 0.65, concrete + (small - 0.5) * 0.3);
+	color = mix(color, concrete_color, sprayed);
+	shade = mix(shade, 0.8 + small * 0.35, sprayed);
+	iron *= 1.0 - sprayed;
+	coal *= 1.0 - sprayed;
 	ALBEDO = color * shade;
 	ROUGHNESS = mix(0.95, 0.45, max(iron, coal));
 	METALLIC = iron * 0.3;
@@ -59,5 +75,5 @@ void fragment() {
 	vec3 bump = vec3(0.0, bump_x.y, bump_x.x) * weight.x
 			+ vec3(bump_y.x, 0.0, bump_y.y) * weight.y
 			+ vec3(bump_z.x, bump_z.y, 0.0) * weight.z;
-	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(normal + bump * 0.9), 0.0)).xyz);
+	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(normal + bump * mix(0.9, 0.35, sprayed)), 0.0)).xyz);
 }

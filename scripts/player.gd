@@ -1,9 +1,10 @@
 class_name Player
 extends CharacterBody3D
-## First-person movement, digging and building.
+## First-person movement, breathing, digging and building.
 
 signal changed
 signal message(text: String)
+signal died(reason: String)
 
 const SPEED := 5.0
 const JUMP_VELOCITY := 7.2
@@ -11,19 +12,37 @@ const GRAVITY := 20.0
 const REACH := 6.0
 const MOUSE_SENSITIVITY := 0.0023
 const FOUNDATION_COST := {"stone": 4}
-const TOOLS := ["dig", "foundation", "generator", "filter"]
-const TOOL_NAMES := ["Abbauhammer", "Foundation", "Generator", "Luftfilter"]
+const TOOLS := ["dig", "fill", "foundation", "generator", "turbine", "filter"]
+const TOOL_NAMES := ["Abbauhammer", "Spritzbeton", "Foundation", "Generator", "Luftturbine", "Luftfilter"]
+
+const MAX_HEALTH := 100.0
+## Oxygen the player uses, in cubic metres per second.
+const BREATHING := 0.6
+## Below this share of oxygen and above this share of poison it gets dangerous.
+const MIN_OXYGEN := 0.4
+const MAX_POISON := 0.15
+## Health lost per second at worst, and won back in good air.
+const DAMAGE := 7.0
+const HEALING := 2.0
 
 var world: World
 ## Cubic metres of each item. Digging adds fractions, the HUD shows whole numbers.
 var inventory := {"stone": 0.0, "iron": 0.0, "coal": 0.0}
 var tool_index := 0
 var dig_progress := 0.0
-## Name of the material under the crosshair while the hammer is selected.
+var health := MAX_HEALTH
+## Shares of oxygen and poison in the air around the player, from 0 to 1.
+var oxygen := 1.0
+var poison := 0.0
+var room: Air.Room
+var is_dead := false
+## What the crosshair points at: a material or a machine.
 var aimed_name := ""
 var camera := Camera3D.new()
 
 var _preview := MeshInstance3D.new()
+var _preview_box := BoxMesh.new()
+var _preview_ball := SphereMesh.new()
 var _preview_material := StandardMaterial3D.new()
 var _debris := CPUParticles3D.new()
 
@@ -54,7 +73,8 @@ func _ready() -> void:
 
 	_preview_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_preview_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_preview.mesh = BoxMesh.new()
+	_preview_ball.radius = World.FILL_RADIUS
+	_preview_ball.height = World.FILL_RADIUS * 2.0
 	_preview.material_override = _preview_material
 	_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_preview.top_level = true
@@ -64,6 +84,10 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_dead:
+		if event is InputEventKey and event.pressed and event.physical_keycode == KEY_R:
+			get_tree().reload_current_scene()
+		return
 	if event is InputEventMouseMotion and _has_mouse():
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotation.x = clampf(
@@ -82,12 +106,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		elif event.physical_keycode == KEY_X:
 			dismantle()
+		elif event.physical_keycode == KEY_E:
+			refuel()
 		elif event.keycode >= KEY_1 and event.keycode < KEY_1 + TOOLS.size():
 			select_tool(event.keycode - KEY_1)
 
 
 func _physics_process(delta: float) -> void:
-	if not world.is_ready_around(global_position):
+	if is_dead or not world.is_ready_around(global_position):
 		return
 	var input := Vector2.ZERO
 	if _has_mouse():
@@ -101,13 +127,16 @@ func _physics_process(delta: float) -> void:
 	elif _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE):
 		velocity.y = JUMP_VELOCITY
 	move_and_slide()
+	_breathe(delta)
 
 	var using_hammer: bool = TOOLS[tool_index] == "dig"
 	var hit := aim()
 	var on_ground := _is_ground(hit)
 	aimed_name = ""
 	if using_hammer and on_ground:
-		aimed_name = Ground.DATA[world.ground.material_at(_rock_point(hit))].name
+		aimed_name = Ground.DATA[world.material_at(_rock_point(hit))].name
+	elif not hit.is_empty() and hit.collider is Machine:
+		aimed_name = hit.collider.status()
 	var digging := using_hammer and _has_mouse() \
 			and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	update_dig(digging, hit, delta)
@@ -131,7 +160,7 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 	if not active or not _is_ground(hit) or not world.can_dig(hit.position):
 		dig_progress = 0.0
 		return
-	var id := world.ground.material_at(_rock_point(hit))
+	var id := world.material_at(_rock_point(hit))
 	dig_progress += delta / Ground.DATA[id].seconds
 	if dig_progress < 1.0:
 		return
@@ -152,6 +181,9 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 func use_tool() -> void:
 	var hit := aim()
 	if hit.is_empty() or hit.collider is Machine:
+		return
+	if TOOLS[tool_index] == "fill":
+		_spray(hit)
 		return
 	var cell := _target_cell(hit)
 	if TOOLS[tool_index] == "foundation":
@@ -176,14 +208,74 @@ func use_tool() -> void:
 func dismantle() -> void:
 	var target: Object = aim().get("collider")
 	if target is Machine:
+		_refund(target.refund())
 		world.remove_machine(target)
-		_refund(Machine.TYPES[target.type].cost)
 	elif target is Foundation:
 		if world.remove_foundation(target):
 			_refund(FOUNDATION_COST)
 		else:
 			message.emit("Baue zuerst die Maschine ab.")
 	changed.emit()
+
+
+## Fills the generator under the crosshair with coal.
+func refuel() -> void:
+	var machine := aim().get("collider") as Machine
+	if machine == null or machine.type != "generator":
+		return
+	var amount := minf(Machine.MAX_FUEL - machine.fuel, inventory.coal)
+	if amount < 0.1:
+		message.emit("Du hast keine Kohle." if inventory.coal < 0.1 else "Der Generator ist voll.")
+		return
+	inventory.coal -= amount
+	machine.fuel += amount
+	changed.emit()
+
+
+func _breathe(delta: float) -> void:
+	var head := camera.global_position
+	var found := world.air.room_at(head)
+	if found:
+		room = found
+	elif world.air.is_outside(Vector3i(head.floor())):
+		room = null
+	if room:
+		room.add_oxygen(-BREATHING * delta)
+		oxygen = room.oxygen_share()
+		poison = room.poison_share()
+	else:
+		oxygen = 1.0
+		poison = 1.0
+
+	var suffocating := clampf((MIN_OXYGEN - oxygen) / MIN_OXYGEN, 0.0, 1.0)
+	var poisoned := clampf((poison - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
+	var harm := maxf(suffocating, poisoned)
+	health = clampf(health + (-harm * DAMAGE if harm > 0.0 else HEALING) * delta, 0.0, MAX_HEALTH)
+	if health <= 0.0:
+		is_dead = true
+		died.emit("Du bist erstickt." if suffocating > poisoned else "Das Gift hat dich umgebracht.")
+
+
+func _spray(hit: Dictionary) -> void:
+	if not _is_ground(hit) and not hit.collider is Foundation:
+		return
+	var point := _spray_point(hit)
+	if not world.can_fill(point) or _is_too_close(point):
+		message.emit("Zu nah an dir oder an einer Maschine.")
+	elif inventory.stone < 6.0:
+		message.emit("Du brauchst mindestens 6 Gestein.")
+	else:
+		inventory.stone = maxf(inventory.stone - world.fill(point), 0.0)
+		changed.emit()
+
+
+func _spray_point(hit: Dictionary) -> Vector3:
+	return hit.position + hit.normal * 0.3
+
+
+func _is_too_close(point: Vector3) -> bool:
+	var body := AABB(global_position - Vector3(0.35, 0, 0.35), Vector3(0.7, 1.75, 0.7))
+	return body.grow(World.FILL_RADIUS + 0.2).has_point(point)
 
 
 func _is_ground(hit: Dictionary) -> bool:
@@ -240,15 +332,26 @@ func _update_preview(hit: Dictionary) -> void:
 	_preview.visible = tool_index > 0 and not hit.is_empty() and not hit.collider is Machine
 	if not _preview.visible:
 		return
+	if TOOLS[tool_index] == "fill":
+		var point := _spray_point(hit)
+		_preview.mesh = _preview_ball
+		_preview.global_transform = Transform3D(Basis.IDENTITY, point)
+		_tint_preview(world.can_fill(point) and not _is_too_close(point))
+		return
+	_preview.mesh = _preview_box
 	var cell := _target_cell(hit)
 	var size := Vector3(1.0, 0.15, 1.0)
 	var ok := world.can_place_foundation(cell)
 	if TOOLS[tool_index] != "foundation":
 		size = Vector3(Machine.SIZE)
 		ok = world.can_place_machine(cell) and not _is_in_the_way(cell, Machine.SIZE)
-	_preview.mesh.size = size + Vector3.ONE * 0.02
+	_preview_box.size = size + Vector3.ONE * 0.02
 	_preview.global_transform = Transform3D(Basis.IDENTITY,
 			Vector3(cell) + size / 2.0 + Vector3.UP * Foundation.TOP)
+	_tint_preview(ok)
+
+
+func _tint_preview(ok: bool) -> void:
 	_preview_material.albedo_color = Color(0.3, 1.0, 0.5, 0.18) if ok else Color(1.0, 0.25, 0.2, 0.18)
 
 
