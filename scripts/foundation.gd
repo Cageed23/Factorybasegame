@@ -31,14 +31,11 @@ static func _create_shared() -> void:
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.05
 	noise.fractal_octaves = 5
-	var texture := NoiseTexture2D.new()
-	texture.seamless = true
-	texture.generate_mipmaps = true
-	texture.noise = noise
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.80, 0.79, 0.77))
-	ramp.set_color(1, Color(1.0, 1.0, 1.0))
-	texture.color_ramp = ramp
+	var image := noise.get_seamless_image(256, 256)
+	# Keep only a hint of the pattern, so that the plates stay light.
+	image.adjust_bcs(1.35, 0.25, 1.0)
+	image.generate_mipmaps()
+	var texture := ImageTexture.create_from_image(image)
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color(0.62, 0.65, 0.67)
 	material.albedo_texture = texture

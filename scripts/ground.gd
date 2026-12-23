@@ -26,6 +26,9 @@ const DIRT_HEIGHT := -5.0
 ## The vein pattern is a cube of this many metres that repeats.
 const VEIN_SIZE := 64
 
+static var _rock: ImageTexture
+static var _rock_normal: ImageTexture
+
 var _iron := VeinField.new(36, IRON_SHARE)
 var _coal := VeinField.new(24, COAL_SHARE)
 
@@ -44,8 +47,10 @@ func material_at(point: Vector3) -> String:
 func create_material() -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/rock.gdshader")
-	material.set_shader_parameter("rock", _noise_texture(false))
-	material.set_shader_parameter("rock_normal", _noise_texture(true))
+	if _rock == null:
+		_create_rock_textures()
+	material.set_shader_parameter("rock", _rock)
+	material.set_shader_parameter("rock_normal", _rock_normal)
 	material.set_shader_parameter("iron_veins", _iron.texture)
 	material.set_shader_parameter("coal_veins", _coal.texture)
 	material.set_shader_parameter("iron_threshold", _iron.threshold)
@@ -57,7 +62,8 @@ func create_material() -> ShaderMaterial:
 	return material
 
 
-static func _noise_texture(as_normal_map: bool) -> NoiseTexture2D:
+## Draws the rock structure once. It is kept, so restarting the game is quick.
+static func _create_rock_textures() -> void:
 	var noise := FastNoiseLite.new()
 	noise.seed = 5
 	noise.noise_type = FastNoiseLite.TYPE_CELLULAR
@@ -69,15 +75,14 @@ static func _noise_texture(as_normal_map: bool) -> NoiseTexture2D:
 	noise.domain_warp_enabled = true
 	noise.domain_warp_amplitude = 40.0
 	noise.domain_warp_frequency = 0.01
-	var texture := NoiseTexture2D.new()
-	texture.width = 1024
-	texture.height = 1024
-	texture.seamless = true
-	texture.generate_mipmaps = true
-	texture.as_normal_map = as_normal_map
-	texture.bump_strength = 14.0
-	texture.noise = noise
-	return texture
+	var image := noise.get_seamless_image(1024, 1024)
+	var normals: Image = image.duplicate()
+	normals.convert(Image.FORMAT_RGBA8)
+	normals.bump_map_to_normal_map(14.0)
+	image.generate_mipmaps()
+	normals.generate_mipmaps()
+	_rock = ImageTexture.create_from_image(image)
+	_rock_normal = ImageTexture.create_from_image(normals)
 
 
 ## A repeating cube of noise. Values above the threshold are ore.
