@@ -46,10 +46,12 @@ var _room_of := {}
 ## The grid points inside the safehouse (used as a set).
 var _house := {}
 var _generator: WorldGenerator
+var _cloud: PoisonCloud
 
 
-func _init(generator: WorldGenerator) -> void:
+func _init(generator: WorldGenerator, cloud: PoisonCloud) -> void:
 	_generator = generator
+	_cloud = cloud
 	var room := Room.new()
 	for cell in House.cells():
 		_house[cell] = true
@@ -130,15 +132,16 @@ func close_cells(cells: Array[Vector3i]) -> void:
 
 func step(delta: float) -> void:
 	for room in rooms:
-		_let_in(room, BREACH_FLOW * room.breaches.size() * delta)
-	_let_in(house_room(), (WALL_FLOW + (DOOR_FLOW if is_door_open else 0.0)) * delta)
+		if not room.breaches.is_empty():
+			_let_in(room, BREACH_FLOW * room.breaches.size() * delta, room.breaches.keys()[0])
+	_let_in(house_room(), (WALL_FLOW + (DOOR_FLOW if is_door_open else 0.0)) * delta, Vector3i.ZERO)
 
 
-## Replaces some of the room's air with air from outside.
-func _let_in(room: Room, amount: float) -> void:
+## Replaces some of the room's air with air from outside, as poisonous as it is there.
+func _let_in(room: Room, amount: float, at: Vector3i) -> void:
 	var exchanged := minf(amount / room.volume(), 1.0)
 	room.oxygen = lerpf(room.oxygen, room.volume(), exchanged)
-	room.poison = lerpf(room.poison, room.volume(), exchanged)
+	room.poison = lerpf(room.poison, room.volume() * _cloud.share_at(Vector3(at)), exchanged)
 
 
 func _merge(a: Room, b: Room) -> Room:

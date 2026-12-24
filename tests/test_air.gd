@@ -17,6 +17,8 @@ func _run() -> void:
 	await process_frame
 	var world: World = main.world
 	var player: Player = main.player
+	# The poison has already filled the valley.
+	world.cloud.time = PoisonCloud.DELAY + PoisonCloud.INFLOW
 	var room := await TestCave.dig(world)
 	await TestCave.enter(player, self)
 	_check(world.air.rooms.size() == 2 and player.room == room, "Haus und Höhle haben getrennte Luft")
@@ -45,6 +47,7 @@ func _run() -> void:
 	var generator := world.place_machine("generator", Vector3i(-3, FLOOR, -3))
 	var turbine := world.place_machine("turbine", Vector3i(-1, FLOOR, -3))
 	_check(generator != null and turbine != null, "Generator und Turbine stehen")
+	generator.add("coal", 6.0)
 	# A pipe straight up, everything around it stays closed. test_world.gd checks real routes.
 	for y in range(turbine.port().y, 7):
 		var pipe := Pipe.create(Vector3i(turbine.port().x, y, turbine.port().z), Vector3i.UP)
@@ -57,7 +60,7 @@ func _run() -> void:
 		world._physics_process(0.1)
 	_check(room.oxygen_share() > before + 0.2, "Turbine bringt Sauerstoff")
 	_check(room.poison_share() > 0.05, "Ohne Filter kommt Gift mit")
-	generator.fuel = 20.0
+	generator.stock.coal = 20.0
 	var filter := world.place_machine("filter", Vector3i(1, FLOOR, -3))
 	for i in 600:
 		world._physics_process(0.1)
@@ -65,7 +68,7 @@ func _run() -> void:
 	var second := world.place_machine("filter", Vector3i(-3, FLOOR, -1))
 	world._physics_process(0.1)
 	_check(turbine.powered and filter.powered and not second.powered, "Zu wenig Strom trifft die neueste Maschine")
-	generator.fuel = 0.05
+	generator.stock.coal = 0.05
 	for i in 20:
 		world._physics_process(0.1)
 	_check(not generator.powered and not turbine.powered, "Ohne Kohle steht alles still")

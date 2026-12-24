@@ -4,19 +4,36 @@ extends StaticBody3D
 
 const SIZE := Vector3i(2, 2, 2)
 ## power = what it feeds into (+) or draws from (-) the grid.
+## holds = what it takes in and how much of it, makes = what comes out at the front.
+## Costs and names are in items.gd.
 const TYPES := {
-	"generator": {"name": "Generator", "cost": {"iron": 10, "coal": 6}, "power": 10,
+	"smelter": {"power": 0, "holds": {"iron": 50, "coal": 10}, "makes": ["ingot"],
+			"body": Color(0.36, 0.33, 0.30), "light": Color(1.0, 0.45, 0.12)},
+	"generator": {"power": 10, "holds": {"coal": 20}, "makes": [],
 			"body": Color(0.46, 0.27, 0.13), "light": Color(1.0, 0.6, 0.2)},
-	"turbine": {"name": "Luftturbine", "cost": {"iron": 14}, "power": -5,
+	"turbine": {"power": -5, "holds": {}, "makes": [],
 			"body": Color(0.22, 0.30, 0.42), "light": Color(0.4, 0.75, 1.0)},
-	"filter": {"name": "Luftfilter", "cost": {"iron": 12}, "power": -3,
+	"filter": {"power": -3, "holds": {}, "makes": [],
 			"body": Color(0.24, 0.36, 0.34), "light": Color(0.35, 1.0, 0.65)},
+	"drill": {"power": -2, "holds": {}, "makes": ["stone", "iron", "coal"],
+			"body": Color(0.55, 0.42, 0.10), "light": Color(1.0, 0.85, 0.3)},
+	"crate": {"power": 0, "holds": {}, "makes": ["stone", "iron", "coal", "wood", "ingot"],
+			"body": Color(0.38, 0.28, 0.18), "light": Color.WHITE},
 }
 
-## Generator: coal that fits in, and how long one coal burns.
-const MAX_FUEL := 20.0
+## Generator: how long one coal burns.
 const SECONDS_PER_COAL := 12.0
-## Turbine: cubic metres of surface air per second, and how much of it is poison.
+## Smelter: seconds per ingot, and how much coal that takes.
+const SECONDS_PER_INGOT := 2.0
+const COAL_PER_INGOT := 0.1
+## Drill: seconds per piece.
+const SECONDS_PER_ORE := 3.0
+## Smelter and drill stop when this many finished pieces lie in them.
+const MAX_OUTPUT := 50.0
+## Crate: pieces that fit in altogether.
+const CRATE_SIZE := 400.0
+## Turbine: cubic metres of surface air per second, and how much of it is poison
+## when the valley is full of it.
 const TURBINE_FLOW := 4.0
 const SURFACE_POISON := 0.35
 ## Filter: cubic metres of poison removed per second.
@@ -25,8 +42,12 @@ const FILTER_FLOW := 2.0
 
 var type: String
 var origin: Vector3i
-## Coal in the generator.
-var fuel := 0.0
+## Quarter turns to the left. Without any, the front looks along +z.
+var turns := 0
+## Item -> pieces inside the machine.
+var stock := {}
+## Drill: what lies below it.
+var ore := "stone"
 ## Turbine: true if pipes lead from its stub to the surface.
 var has_intake := false
 var powered := false:
@@ -38,51 +59,126 @@ var powered := false:
 		_lamp_material.emission_energy_multiplier = 3.0 if value else 0.0
 
 var _rotor: Node3D
+## Smelter and drill: how far the current piece is, from 0 to 1.
+var _progress := 0.0
 var _light := OmniLight3D.new()
 var _lamp_material := StandardMaterial3D.new()
 
 
-static func create(machine_type: String, at: Vector3i) -> Machine:
+static func create(machine_type: String, at: Vector3i, quarter_turns := 0) -> Machine:
 	var machine := Machine.new()
 	machine.type = machine_type
 	machine.origin = at
+	machine.turns = quarter_turns
 	machine.position = Vector3(at) + Vector3(1, 0, 1)
-	machine.fuel = TYPES[machine_type].cost.get("coal", 0.0)
+	machine.rotation.y = quarter_turns * PI / 2.0
 	machine._build()
 	return machine
 
 
-## What you get back when you take the machine down: the metal and unburnt coal.
-func refund() -> Dictionary:
-	var items: Dictionary = TYPES[type].cost.duplicate()
-	if items.has("coal"):
-		items.coal = fuel
-	return items
+func amount(item: String) -> float:
+	return stock.get(item, 0.0)
+
+
+## How many pieces of an item still fit in.
+func room_for(item: String) -> float:
+	if type == "crate":
+		var total := 0.0
+		for id: String in stock:
+			total += stock[id]
+		return CRATE_SIZE - total
+	return maxf(TYPES[type].holds.get(item, 0.0) - amount(item), 0.0)
+
+
+func add(item: String, number: float) -> void:
+	stock[item] = amount(item) + number
+
+
+## An item that is ready to leave the machine, or "" if there is none.
+func next_output() -> String:
+	for item: String in TYPES[type].makes:
+		if amount(item) >= 1.0:
+			return item
+	return ""
+
+
+## Direction of the front, where finished items come out.
+func front() -> Vector3i:
+	return Vector3i((Basis(Vector3.UP, turns * PI / 2.0) * Vector3.BACK).round())
+
+
+## The two floor cells in front of the machine.
+func front_cells() -> Array[Vector3i]:
+	var result: Array[Vector3i] = []
+	for x in SIZE.x:
+		for z in SIZE.z:
+			var cell := origin + Vector3i(x, 0, z) + front()
+			if cell.x < origin.x or cell.x >= origin.x + SIZE.x or cell.z < origin.z or cell.z >= origin.z + SIZE.z:
+				result.append(cell)
+	return result
 
 
 func status() -> String:
-	var text: String = TYPES[type].name
-	if type == "generator":
-		return "%s: %d von %d Kohle · E nachfüllen" % [text, ceili(fuel), int(MAX_FUEL)]
-	if type == "turbine" and not has_intake:
-		return text + ": braucht Rohre bis über die Oberfläche"
+	var text: String = Items.DATA[type].name
+	match type:
+		"generator":
+			var lasts := amount("coal") * SECONDS_PER_COAL
+			return "%s: %d von %d Kohle, reicht %d:%02d min · E nachfüllen" % [
+					text, ceili(amount("coal")), TYPES[type].holds.coal, int(lasts) / 60, int(lasts) % 60]
+		"smelter":
+			var state := "schmilzt" if powered else "voll" if amount("ingot") >= MAX_OUTPUT \
+					else "braucht Eisenerz" if amount("iron") < 1.0 else "braucht Kohle"
+			return "%s: %s\n%d Erz, %d Kohle, %d Barren fertig · E füllen und leeren" % [
+					text, state, int(amount("iron")), ceili(amount("coal")), int(amount("ingot"))]
+		"drill":
+			return "%s: %s%s, %d fertig · E leeren" % [text, Items.DATA[ore].name,
+					"" if powered else " (kein Strom)", int(amount(ore))]
+		"crate":
+			var inside := {}
+			for item: String in stock:
+				if stock[item] >= 1.0:
+					inside[item] = stock[item]
+			return "%s: %s" % [text, "leer" if inside.is_empty() else Items.cost_text(inside) + " · E leeren"]
+		"turbine":
+			if not has_intake:
+				return text + ": braucht Rohre bis über die Oberfläche"
 	return text + (" läuft" if powered else ": kein Strom")
 
 
 ## The cell where a turbine's first pipe goes.
 func port() -> Vector3i:
-	return origin + Vector3i(0, SIZE.y, 0)
+	var stub := Basis(Vector3.UP, turns * PI / 2.0) * Vector3(-0.5, 0, -0.5)
+	return origin + Vector3i((Vector3(1, 0, 1) + stub).floor()) + Vector3i(0, SIZE.y, 0)
 
 
-## Moves air while the machine has power.
-func work(room: Air.Room, delta: float) -> void:
-	if not powered or room == null:
-		return
-	if type == "turbine" and has_intake and room.oxygen_share() < 0.95:
-		room.add_oxygen(TURBINE_FLOW * delta)
-		room.add_poison(TURBINE_FLOW * SURFACE_POISON * delta)
-	elif type == "filter":
-		room.add_poison(-FILTER_FLOW * delta)
+## Does the machine's job. outside = share of poison where its air comes from.
+func work(room: Air.Room, outside: float, delta: float) -> void:
+	match type:
+		"smelter":
+			powered = amount("iron") >= 1.0 and amount("coal") > 0.0 and amount("ingot") < MAX_OUTPUT
+			if powered and _finishes(delta / SECONDS_PER_INGOT):
+				add("iron", -1.0)
+				add("ingot", 1.0)
+			if powered:
+				stock.coal = maxf(stock.coal - COAL_PER_INGOT * delta / SECONDS_PER_INGOT, 0.0)
+		"drill":
+			if powered and amount(ore) < MAX_OUTPUT and _finishes(delta / SECONDS_PER_ORE):
+				add(ore, 1.0)
+		"turbine":
+			if powered and room and has_intake and room.oxygen_share() < 0.95:
+				room.add_oxygen(TURBINE_FLOW * delta)
+				room.add_poison(TURBINE_FLOW * SURFACE_POISON * outside * delta)
+		"filter":
+			if powered and room:
+				room.add_poison(-FILTER_FLOW * delta)
+
+
+func _finishes(step: float) -> bool:
+	_progress += step
+	if _progress < 1.0:
+		return false
+	_progress -= 1.0
+	return true
 
 
 func _process(delta: float) -> void:
@@ -105,36 +201,62 @@ func _build() -> void:
 		for z in [-0.75, 0.75]:
 			_box(self, Vector3(0.16, 1.3, 0.16), Vector3(x, 0.75, z), dark)
 
-	# The filter has its fan on top, the others on their front.
 	_rotor = Node3D.new()
 	add_child(_rotor)
-	if type == "filter":
-		_rotor.position = Vector3(0, 1.45, 0)
-		_cylinder(self, 0.72, 0.18, Vector3(0, 1.36, 0), dark)
-	else:
-		_rotor.position = Vector3(0, 0.75, 0.88)
-		_rotor.rotation.x = PI / 2.0
-		if type == "turbine":
-			# The stub for the air pipe, see port().
-			_cylinder(self, Pipe.RADIUS * 1.25, 0.72, Vector3(-0.5, 1.6, -0.5), dark)
-		else:
-			_cylinder(self, 0.16, 0.8, Vector3(0.45, 1.55, -0.45), dark)
-	var blade := _metal(Color(0.62, 0.64, 0.62))
-	for i in 3:
-		var arm := _box(_rotor, Vector3(1.2, 0.06, 0.18), Vector3.ZERO, blade)
-		arm.rotation.y = i * PI / 3.0
+	match type:
+		"smelter":
+			_cylinder(self, 0.34, 0.7, Vector3(-0.35, 1.6, -0.35), dark)
+			_box(self, Vector3(1.0, 0.5, 0.1), Vector3(0, 0.75, 0.8), dark)
+			_box(self, Vector3(0.8, 0.3, 0.1), Vector3(0, 0.75, 0.83), _lamp_material)
+		"crate":
+			for y: float in [0.45, 0.9]:
+				_box(self, Vector3(1.66, 0.1, 1.66), Vector3(0, y, 0), dark)
+			_box(self, Vector3(1.75, 0.14, 1.75), Vector3(0, 1.36, 0), body)
+		"drill":
+			# A tower with the bit turning in the middle.
+			for x in [-0.6, 0.6]:
+				for z in [-0.6, 0.6]:
+					_box(self, Vector3(0.12, 0.7, 0.12), Vector3(x, 1.6, z), dark)
+			_box(self, Vector3(1.4, 0.12, 1.4), Vector3(0, 1.9, 0), dark)
+			_rotor.position = Vector3(0, 1.6, 0)
+			_cylinder(_rotor, 0.12, 0.6, Vector3.ZERO, dark)
+			_add_blades(0.7)
+		"filter":
+			_rotor.position = Vector3(0, 1.45, 0)
+			_cylinder(self, 0.72, 0.18, Vector3(0, 1.36, 0), dark)
+			_add_blades(1.2)
+		_:
+			_rotor.position = Vector3(0, 0.75, 0.88)
+			_rotor.rotation.x = PI / 2.0
+			_add_blades(1.2)
+			if type == "turbine":
+				# The stub for the air pipe, see port().
+				_cylinder(self, Pipe.RADIUS * 1.25, 0.72, Vector3(-0.5, 1.6, -0.5), dark)
+			else:
+				_cylinder(self, 0.16, 0.8, Vector3(0.45, 1.55, -0.45), dark)
+	if not TYPES[type].makes.is_empty():
+		# The orange chute shows where items come out.
+		_box(self, Vector3(1.3, 0.1, 0.2), Vector3(0, 0.36, 0.9), _metal(Color(0.85, 0.42, 0.08)))
 
 	var color: Color = TYPES[type].light
 	_lamp_material.albedo_color = color.darkened(0.6)
 	_lamp_material.emission_enabled = true
 	_lamp_material.emission = color
-	_box(self, Vector3(0.3, 0.14, 0.06), Vector3(-0.5, 1.12, 0.82), _lamp_material)
+	if type != "crate":
+		_box(self, Vector3(0.3, 0.14, 0.06), Vector3(-0.5, 1.12, 0.82), _lamp_material)
 	_light.light_color = color
 	_light.omni_range = 7.0
 	_light.position = Vector3(0, 1.7, 1.2)
 	_light.light_energy = 0.0
 	_lamp_material.emission_energy_multiplier = 0.0
 	add_child(_light)
+
+
+func _add_blades(length: float) -> void:
+	var blade := _metal(Color(0.62, 0.64, 0.62))
+	for i in 3:
+		var arm := _box(_rotor, Vector3(length, 0.06, 0.18), Vector3.ZERO, blade)
+		arm.rotation.y = i * PI / 3.0
 
 
 static func _metal(color: Color) -> StandardMaterial3D:

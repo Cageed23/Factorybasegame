@@ -1,10 +1,11 @@
 # Bunker-Fabrik (Arbeitstitel)
 
-Ein Überlebensspiel in der Ego-Perspektive: Du startest in einem Safehouse im Wald. Die Luft
-ist giftig, also gräbst du dir unter der Erde einen Bunker und baust ihn zur Fabrik aus.
+Ein Überlebensspiel in der Ego-Perspektive: Du startest in einem Safehouse in einem Waldtal,
+umgeben von hohen Felsen. Nach 10 Minuten strömt Gift über die Felskante ins Tal. Bis dahin
+gräbst du dir unter der Erde einen Bunker und baust ihn zur Fabrik aus.
 
-**Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Bauen, Strom
-und Luft funktionieren. Wasser, Förderbänder und Speichern gibt es noch nicht.
+**Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Bauen, Strom,
+Luft, Inventar und Förderbänder funktionieren. Wasser, Nahrung, Ton und Speichern gibt es noch nicht.
 Alle Grafiken sind Platzhalter.
 
 ## Projekt öffnen
@@ -19,10 +20,13 @@ Alle Grafiken sind Platzhalter.
 | --- | --- |
 | WASD, Leertaste | laufen, springen |
 | Linksklick | Werkzeug benutzen (zum Abbauen gedrückt halten) |
-| 1–8 oder Mausrad | Werkzeug wählen |
-| X | Gebautes abbauen, Material kommt zurück |
-| E | Tür öffnen, Generator mit Kohle befüllen |
-| R | Richtung für das nächste Rohr wechseln, nach dem Tod neu anfangen |
+| 1–9, 0 oder Mausrad | Platz in der Leiste wählen |
+| Tab | Inventar öffnen, Bauteile und Maschinen herstellen |
+| V | nächstes Eisenerz und nächste Kohle anzeigen |
+| X | Gebautes abbauen, es kommt samt Inhalt ins Inventar |
+| E | Tür öffnen, Maschine leeren und auffüllen |
+| R | Rohr, Förderband oder Maschine drehen, nach dem Tod neu anfangen |
+| H | Hilfe ein- und ausblenden |
 | F1 | Cheat-Modus zum Testen an und aus |
 | Esc | Maus freigeben |
 
@@ -34,11 +38,24 @@ nächsten freien Platz.
 
 **Cheat-Modus (F1):** Du fliegst durch Gestein, bist unverwundbar, gräbst schneller und
 baust kostenlos. Leertaste steigt, Umschalt sinkt, F2 bringt dich an die Oberfläche,
-F3 zurück ins Safehouse.
+F3 zurück ins Safehouse. F4 spult das Gift vor: erst bis zur Ankunft, dann bis das Tal voll ist.
+
+## Inventar und Fabrik
+
+- **Tab** zeigt links, was du bei dir hast, und rechts, was du herstellen kannst. Zeig auf ein
+  Bauteil oder eine Maschine und drück eine Zahl, dann liegt es auf diesem Platz der Leiste.
+- Maschinen stellst du im Inventar her und nimmst sie dann in die Hand. Leitern, Foundations,
+  Rohre und Förderbänder entstehen beim Bauen von selbst, wenn das Material reicht.
+- Der **Schmelzofen** macht aus Eisenerz und Kohle Eisenbarren. Er braucht keinen Strom.
+- Der **Erzbohrer** fördert ohne Ende, was unter ihm liegt. Die Vorschau zeigt vorher, was das ist.
+- **Förderbänder** laufen in deine Blickrichtung. Maschinen geben Fertiges an ihrer orangen
+  Kante aus und nehmen von allen Seiten an.
+- Das **Lager** nimmt alles an und gibt es an seiner orangen Kante wieder auf ein Band.
 
 ## Überleben
 
-- Draußen vergiftest du dich langsam. Das Safehouse schützt dich nur einige Minuten, und jede
+- Oben läuft die Uhr, bis das Gift kommt. Danach kriecht es vier Minuten lang von den Felsen zum Safehouse.
+- Danach vergiftest du dich draußen langsam. Das Safehouse schützt dich nur einige Minuten, und jede
   offene Tür lässt Gift herein.
 - Durch die **Luke** im Boden gräbst du dich nach unten. Stelle **Leitern** an die Wand, sonst
   kommst du nicht mehr hoch. Holz bekommst du von Bäumen.
@@ -63,11 +80,16 @@ F3 zurück ins Safehouse.
 | `scripts/world_generator.gd` | Form der Landschaft |
 | `scripts/house.gd` | Safehouse mit Tür |
 | `scripts/forest.gd` | Bäume |
+| `scripts/poison_cloud.gd` | Wann und wie schnell das Gift ins Tal strömt |
+| `scripts/items.gd` | Alle Gegenstände: Name, Kosten, Beschreibung |
+| `scripts/inventory_screen.gd` | Inventar und Herstellen |
+| `scripts/belt.gd` | Förderbänder |
+| `scripts/goals.gd` | Die Ziele am Anfang |
 | `scripts/pipe.gd`, `scripts/ladder.gd` | Rohre und Leitern |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |
 | `scripts/air.gd` | Sauerstoff, Gift und Lecks in den Höhlen |
 | `scripts/foundation.gd` | Bodenplatten |
-| `scripts/machine.gd` | Maschinen: Kosten, Strom, Wirkung und Aussehen |
+| `scripts/machine.gd` | Maschinen: Strom, Wirkung und Aussehen |
 | `scripts/player.gd` | Laufen, Atmen, Abbauen, Bauen |
 | `scripts/hud.gd` | Anzeige auf dem Bildschirm |
 
@@ -84,12 +106,16 @@ Immer nur eine Sache ändern, speichern und mit F5 ausprobieren.
 5. **Mehr Zeit zum Atmen:** In `player.gd` den Wert `BREATHING` von `0.3` auf `0.15` setzen.
    Du verbrauchst dann nur halb so viel Sauerstoff.
 
+6. **Mehr Zeit bis zum Gift:** In `poison_cloud.gd` den Wert `DELAY` von `600.0` auf `1200.0` setzen.
+7. **Eigenes Ziel:** In `goals.gd` eine Zeile mit `_add(...)` ergänzen, zum Beispiel 50 Eisenbarren sammeln.
+
 ## Tests
 
 ```
 godot --headless --path . --script res://tests/test_building.gd
 godot --headless --path . --script res://tests/test_air.gd
 godot --headless --path . --script res://tests/test_world.gd
+godot --headless --path . --script res://tests/test_factory.gd
 ```
 
 ## Verwendete Software

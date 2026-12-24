@@ -2,7 +2,6 @@ class_name Ladder
 extends StaticBody3D
 ## One metre of ladder on a wall. The player passes through it and can climb.
 
-const COST := {"wood": 1}
 const LENGTH := 1.0
 ## Physics layer 2: rays hit it, but the player doesn't bump into it.
 const LAYER := 2

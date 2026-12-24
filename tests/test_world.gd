@@ -22,6 +22,23 @@ func _run() -> void:
 	_check(House.contains(player.camera.global_position), "Start im Safehouse")
 	_check(player.room == world.air.house_room() and player.poison < 0.02, "Drinnen ist die Luft sauber")
 
+	# The valley is clean until the poison comes over the cliffs.
+	var cloud := world.cloud
+	_check(cloud.seconds_left() > 590.0 and cloud.share_at(Vector3(45, 0, 0)) == 0.0, "Zu Beginn ist das Tal frei von Gift")
+	world.air._let_in(world.air.house_room(), 50.0, Vector3i.ZERO)
+	_check(world.air.house_room().poison == 0.0, "Offene Türen schaden noch nicht")
+	cloud.time = PoisonCloud.DELAY + 90.0
+	_check(cloud.share_at(Vector3(70, 0, 0)) > 0.5 and cloud.share_at(Vector3(10, 0, 0)) == 0.0, "Das Gift kommt von den Felsen her")
+	cloud.time = PoisonCloud.DELAY + PoisonCloud.INFLOW
+	_check(cloud.share_at(Vector3.ZERO) == 1.0, "Am Ende ist das ganze Tal vergiftet")
+	var lowest := INF
+	for i in 72:
+		var way := Vector2.from_angle(TAU * i / 72.0)
+		var rim := world.air.hill_height(way.x * 76.0, way.y * 76.0)
+		lowest = minf(lowest, rim)
+	print("        Niedrigste Stelle der Felsen: %.0f m" % lowest)
+	_check(lowest > 28.0, "Das Tal ist ringsum geschlossen")
+
 	# How long until the air in the house does harm, without any digging.
 	var house := world.air.house_room()
 	var seconds := 0
@@ -157,7 +174,7 @@ func _test_pipes(world: World, player: Player) -> void:
 					and pipe._mesh.basis.determinant() > 0.0, "Kurve passt zu den Nachbarn")
 	_check(curves == 3, "Drei Kurven (%d)" % curves)
 	_check(world.reaches_surface(turbine), "Leitung erreicht die Oberfläche")
-	generator.fuel = 20.0
+	generator.stock.coal = 20.0
 	before = room.oxygen_share()
 	for i in 200:
 		world._physics_process(0.1)
@@ -187,7 +204,7 @@ func _test_pipes(world: World, player: Player) -> void:
 	player.set_cheating(true)
 	player.position = Vector3(2.0, TestCave.FLOOR + 0.3, 2.0)
 	player.camera.rotation.x = -1.2
-	player.select_tool(Player.TOOLS.find("pipe"))
+	player.select_item("pipe")
 	await _wait(3)
 	var number := world.pipes.size()
 	player.use_tool()

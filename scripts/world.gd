@@ -1,6 +1,6 @@
 class_name World
 extends Node3D
-## Owns the ground, the foundations, the machines and the air, and enforces the building rules.
+## Owns the ground, the poison cloud, everything built and the air, and enforces the building rules.
 
 const VIEW_DISTANCE := 128
 const DIG_RADIUS := 1.0
@@ -17,6 +17,7 @@ var house := House.new()
 var forest := Forest.new()
 var terrain := VoxelTerrain.new()
 var air: Air
+var cloud: PoisonCloud
 ## Grid cell (Vector3i) -> Foundation. The cell's y is the floor height.
 var foundations := {}
 ## Grid cell (Vector3i) -> Machine standing in it.
@@ -24,6 +25,10 @@ var machines := {}
 var ladders: Array[Ladder] = []
 ## Grid cell (Vector3i) -> Pipe.
 var pipes := {}
+## Grid cell (Vector3i) -> Belt.
+var belts := {}
+## True once a conveyor belt has put coal into a generator.
+var is_fuel_automatic := false
 ## Machines in the order they were built. Power goes to the oldest first.
 var machine_list: Array[Machine] = []
 var power_supply := 0
@@ -36,7 +41,9 @@ var _concrete := {}
 
 func _ready() -> void:
 	var generator := WorldGenerator.new()
-	air = Air.new(generator)
+	cloud = PoisonCloud.new(generator)
+	add_child(cloud)
+	air = Air.new(generator, cloud)
 	ground = Ground.new(generator)
 	terrain.mesher = VoxelMesherTransvoxel.new()
 	terrain.mesher.texturing_mode = VoxelMesherTransvoxel.TEXTURES_MIXEL4_S4
@@ -52,13 +59,15 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	cloud.time += delta
 	air.is_door_open = house.door.is_open()
 	air.step(delta)
 	_update_power(delta)
 	for machine in machine_list:
 		if machine.type == "turbine":
 			machine.has_intake = reaches_surface(machine)
-		machine.work(room_of(machine), delta)
+		machine.work(room_of(machine), cloud.share_at(machine.position), delta)
+	_move_goods(delta)
 
 
 func room_of(machine: Machine) -> Air.Room:
@@ -196,7 +205,7 @@ func can_place_foundation(cell: Vector3i) -> bool:
 	# The safehouse has no solid ground for heavy machines.
 	if absf(cell.x + 0.5) < House.HALF + 1.0 and absf(cell.z + 0.5) < House.HALF + 1.0 and cell.y > -3:
 		return false
-	if machines.has(cell) or machines.has(cell + Vector3i.DOWN) or pipes.has(cell + Vector3i.DOWN):
+	if belts.has(cell) or machines.has(cell) or machines.has(cell + Vector3i.DOWN) or pipes.has(cell + Vector3i.DOWN):
 		return false
 	var middle := Vector3(cell) + Vector3(0.5, 0, 0.5)
 	if not is_open(middle + Vector3.UP * 1.0) or not is_open(middle + Vector3.UP * 1.8):
@@ -214,7 +223,7 @@ func place_foundation(cell: Vector3i) -> Foundation:
 
 
 func can_remove_foundation(foundation: Foundation) -> bool:
-	return not machines.has(foundation.cell)
+	return not machines.has(foundation.cell) and not belts.has(foundation.cell)
 
 
 func remove_foundation(foundation: Foundation) -> bool:
@@ -227,7 +236,7 @@ func remove_foundation(foundation: Foundation) -> bool:
 
 ## Pipes need open space, but they may pass through the walls of the safehouse.
 func can_place_pipe(cell: Vector3i) -> bool:
-	return not pipes.has(cell) and not machines.has(cell) \
+	return not pipes.has(cell) and not machines.has(cell) and not belts.has(cell) \
 			and not foundations.has(cell + Vector3i.UP) \
 			and is_open(Vector3(cell) + Vector3.ONE * 0.5)
 
@@ -318,7 +327,7 @@ func can_climb(feet: Vector3) -> bool:
 ## Machines need free space and a foundation under every metre of their footprint.
 func can_place_machine(origin: Vector3i) -> bool:
 	for cell in _machine_cells(origin):
-		if machines.has(cell) or pipes.has(cell) or not is_open(Vector3(cell) + Vector3(0.5, 0.6, 0.5)):
+		if machines.has(cell) or pipes.has(cell) or belts.has(cell) or not is_open(Vector3(cell) + Vector3(0.5, 0.6, 0.5)):
 			return false
 		if cell.y == origin.y and not foundations.has(cell):
 			return false
@@ -327,10 +336,11 @@ func can_place_machine(origin: Vector3i) -> bool:
 	return true
 
 
-func place_machine(type: String, origin: Vector3i) -> Machine:
+func place_machine(type: String, origin: Vector3i, turns := 0) -> Machine:
 	if not can_place_machine(origin):
 		return null
-	var machine := Machine.create(type, origin)
+	var machine := Machine.create(type, origin, turns)
+	machine.ore = ore_below(origin)
 	machine.position.y += Foundation.TOP
 	add_child(machine)
 	machine_list.append(machine)
@@ -352,6 +362,96 @@ func remove_machine(machine: Machine) -> void:
 		above.links.erase(Vector3i.DOWN)
 		above.refresh()
 	machine.queue_free()
+
+
+## What a drill would bring up here: the most common ore just below it, or stone.
+func ore_below(origin: Vector3i) -> String:
+	var found := {Ground.IRON: 0, Ground.COAL: 0}
+	for y in range(-5, 0):
+		for z in range(-1, Machine.SIZE.z + 1):
+			for x in range(-1, Machine.SIZE.x + 1):
+				var cell := origin + Vector3i(x, y, z)
+				var id := material_at(Vector3(cell))
+				if found.has(id) and _distance(cell) <= 0.0:
+					found[id] += 1
+	var best: String = Ground.IRON if found[Ground.IRON] >= found[Ground.COAL] else Ground.COAL
+	return best if found[best] >= 3 else Ground.STONE
+
+
+## Where the nearest vein of an ore is, or INF if there is none within that many metres.
+func find_ore(id: String, from: Vector3, reach: int) -> Vector3:
+	var vein := ground.vein(id)
+	var center := Vector3i(from.round())
+	var best := Vector3.INF
+	var best_distance := float(reach * reach)
+	for y in range(-reach, reach + 1, 2):
+		for z in range(-reach, reach + 1, 2):
+			for x in range(-reach, reach + 1, 2):
+				var distance := float(x * x + y * y + z * z)
+				# The cheap checks come first, there are thousands of points.
+				if distance >= best_distance or not vein.is_rich(center + Vector3i(x, y, z)):
+					continue
+				var cell := center + Vector3i(x, y, z)
+				if material_at(Vector3(cell)) == id and _distance(cell) < 0.0:
+					best = Vector3(cell)
+					best_distance = distance
+	return best
+
+
+## Belts lie on foundations.
+func can_place_belt(cell: Vector3i) -> bool:
+	return foundations.has(cell) and not machines.has(cell) and not pipes.has(cell) \
+			and is_open(Vector3(cell) + Vector3(0.5, 0.6, 0.5))
+
+
+## Lays a belt, or turns the one that is already there.
+func place_belt(cell: Vector3i, direction: Vector3i) -> Belt:
+	if not can_place_belt(cell):
+		return null
+	if belts.has(cell):
+		belts[cell].direction = direction
+		return belts[cell]
+	var belt := Belt.create(cell, direction)
+	add_child(belt)
+	belts[cell] = belt
+	return belt
+
+
+func remove_belt(belt: Belt) -> void:
+	belts.erase(belt.cell)
+	belt.queue_free()
+
+
+## Belts carry items along, machines put their products on the belts at their front.
+func _move_goods(delta: float) -> void:
+	for cell: Vector3i in belts:
+		var belt: Belt = belts[cell]
+		belt.move(delta, _hand_over.bind(cell + belt.direction, belt.direction))
+	for machine in machine_list:
+		if machine.next_output() == "":
+			continue
+		for cell in machine.front_cells():
+			var belt: Belt = belts.get(cell)
+			var item := machine.next_output()
+			if belt and item != "" and belt.has_room(machine.front()):
+				machine.add(item, -1.0)
+				belt.put(item, machine.front())
+
+
+## Gives an item to the belt or machine at a cell. Returns false if it can't take it.
+func _hand_over(item: String, to: Vector3i, direction: Vector3i) -> bool:
+	var belt: Belt = belts.get(to)
+	if belt:
+		if not belt.has_room(direction):
+			return false
+		belt.put(item, direction)
+		return true
+	var machine: Machine = machines.get(to)
+	if machine == null or machine.room_for(item) < 1.0:
+		return false
+	machine.add(item, 1.0)
+	is_fuel_automatic = is_fuel_automatic or machine.type == "generator"
+	return true
 
 
 ## Metres to the nearest rock surface: negative inside rock, positive in the open.
@@ -439,8 +539,8 @@ func _update_power(delta: float) -> void:
 	for machine in machine_list:
 		if machine.type == "generator":
 			if power_demand > 0:
-				machine.fuel = maxf(machine.fuel - delta / Machine.SECONDS_PER_COAL, 0.0)
-			machine.powered = machine.fuel > 0.0
+				machine.stock.coal = maxf(machine.amount("coal") - delta / Machine.SECONDS_PER_COAL, 0.0)
+			machine.powered = machine.amount("coal") > 0.0
 			if machine.powered:
 				power_supply += Machine.TYPES[machine.type].power
 	var left := power_supply

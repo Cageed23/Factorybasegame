@@ -13,7 +13,6 @@ uniform sampler3D hard_veins : repeat_enable, filter_linear;
 uniform float hard_threshold;
 uniform sampler2D surface_map : repeat_disable, filter_linear;
 uniform float map_size;
-uniform float dirt_depth;
 uniform vec3 hard_color : source_color;
 uniform vec3 moss_color : source_color = vec3(0.19, 0.23, 0.10);
 uniform vec3 stone_color : source_color;
@@ -59,8 +58,11 @@ void fragment() {
 	float iron = smoothstep(-0.012, 0.012, texture(iron_veins, world_position / vein_size).r - iron_threshold + grain);
 	float coal = smoothstep(-0.012, 0.012, texture(coal_veins, world_position / vein_size).r - coal_threshold + grain);
 	float hard = smoothstep(-0.008, 0.008, texture(hard_veins, world_position / vein_size).r - hard_threshold + grain * 0.5);
-	float below = texture(surface_map, world_position.xz / map_size + 0.5).r - world_position.y;
-	float dirt = smoothstep(-0.4, 0.4, dirt_depth - below + (large - 0.5));
+	// Red is the height of the surface, green the thickness of the soil.
+	vec2 surface = texture(surface_map, world_position.xz / map_size + 0.5).rg;
+	float below = surface.r - world_position.y;
+	float dirt = smoothstep(-0.4, 0.4, surface.g - below + (large - 0.5))
+			* smoothstep(0.0, 0.8, surface.g);
 	float moss = smoothstep(0.7, 0.3, below) * smoothstep(0.35, 0.6, normal.y + (large - 0.5) * 0.5);
 	iron *= 1.0 - hard;
 	coal *= 1.0 - hard;
@@ -73,10 +75,16 @@ void fragment() {
 	color = mix(color, mix(dirt_color, moss_color, moss * (0.45 + large * 0.6)), dirt);
 	color = mix(color, coal_color, coal);
 	color = mix(color, iron_color, iron);
+	// A little moss on the ledges of the cliffs.
+	color = mix(color, moss_color, (1.0 - dirt) * moss * large);
+	// Rock that has always been in the open is dark and weathered, ore shines through only faintly.
+	float weathered = (1.0 - dirt) * smoothstep(5.5, 3.5, below);
+	color = mix(color, mix(stone_color, color, 0.45) * vec3(0.50, 0.53, 0.50), weathered);
 	float sprayed = smoothstep(0.35, 0.65, concrete + (small - 0.5) * 0.3);
 	color = mix(color, concrete_color, sprayed);
 	shade = mix(shade, 0.8 + small * 0.35, sprayed);
-	iron *= 1.0 - sprayed;
+	hard *= 1.0 - weathered;
+	iron *= (1.0 - sprayed) * (1.0 - weathered);
 	coal *= 1.0 - sprayed;
 	hard *= 1.0 - sprayed;
 	ALBEDO = color * shade;

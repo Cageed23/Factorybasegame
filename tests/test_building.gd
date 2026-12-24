@@ -46,6 +46,7 @@ func _run() -> void:
 			_check(world.place_foundation(spot + Vector3i(x, 0, z)) != null, "Foundation gelegt")
 	_check(world.place_foundation(spot) == null, "Doppelte Foundation abgelehnt")
 	var generator := world.place_machine("generator", spot)
+	generator.add("coal", 6.0)
 	await _wait(2)
 	_check(generator != null and generator.powered, "Generator läuft")
 	_check(world.place_machine("filter", spot) == null, "Besetzter Platz abgelehnt")
@@ -76,14 +77,18 @@ func _run() -> void:
 	player.rotation.y = 0.0
 	player.camera.rotation.x = -1.0
 	player.inventory.stone = 10.0
-	player.select_tool(Player.TOOLS.find("foundation"))
+	player.select_item("foundation")
 	await _wait(30)
 	var count := world.foundations.size()
 	player.use_tool()
 	_check(world.foundations.size() == count + 1 and is_equal_approx(player.inventory.stone, 6.0), "Spieler legt eine Foundation")
 	await _wait(2)
 	player.dismantle()
-	_check(is_equal_approx(player.inventory.stone, 10.0), "Abbauen gibt Material zurück")
+	_check(player.inventory.foundation == 1.0, "Abbauen legt die Foundation ins Inventar")
+	player.use_tool()
+	_check(player.inventory.foundation == 0.0 and is_equal_approx(player.inventory.stone, 6.0), "Vorrat aus dem Inventar wird zuerst verbraucht")
+	await _wait(2)
+	player.dismantle()
 
 	# The foundation goes where the crosshair points, or to the nearest free place.
 	var beside := Vector3(2.4, FLOOR, 0.6)
@@ -116,9 +121,11 @@ func _run() -> void:
 	print("        Raum mit 40 m³ dauert etwa %d Sekunden" % _seconds_for_room(world))
 
 	# Cheat mode: free, unhurt and through solid rock.
-	player.inventory = {"stone": 0.0, "iron": 0.0, "coal": 0.0, "wood": 0.0}
+	for id: String in player.inventory:
+		player.inventory[id] = 0.0
 	player.set_cheating(true)
-	_check(player._pay({"iron": 500}) and player.inventory.iron == 0.0, "Cheat: Bauen kostet nichts")
+	_check(player._use_up("turbine") and player.inventory.turbine == 0.0, "Cheat: Bauen kostet nichts")
+	world.cloud.time = PoisonCloud.DELAY + PoisonCloud.INFLOW
 	player.fly_to_surface()
 	await _wait(5)
 	_check(world.air.is_outside(Vector3i(player.position.floor())), "Cheat: An der Oberfläche")

@@ -3,7 +3,9 @@ extends StaticBody3D
 ## The trees around the safehouse. Each tree is one collision shape of this body
 ## and one instance in the meshes, all with the same number.
 
-const RADIUS := 105.0
+const RADIUS := 95.0
+## No trees where the ground rises more than this over two metres.
+const MAX_SLOPE := 1.6
 const CLEARING := 9.0
 ## Average distance between trees, and how many of the possible places are used.
 const SPACING := 5.0
@@ -27,6 +29,9 @@ func plant(generator: WorldGenerator) -> void:
 			var z := (gz + rng.randf_range(-0.45, 0.45)) * SPACING
 			var distance := Vector2(x, z).length()
 			if rng.randf() > DENSITY or distance < CLEARING or distance > RADIUS:
+				continue
+			if absf(generator.hill_height(x + 1.0, z) - generator.hill_height(x - 1.0, z)) > MAX_SLOPE \
+					or absf(generator.hill_height(x, z + 1.0) - generator.hill_height(x, z - 1.0)) > MAX_SLOPE:
 				continue
 			var size := rng.randf_range(0.75, 1.35)
 			var turned := Basis(Vector3.UP, rng.randf() * TAU) \

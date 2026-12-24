@@ -4,6 +4,7 @@ extends CharacterBody3D
 
 signal changed
 signal message(text: String)
+signal gained(item: String, amount: float)
 signal died(reason: String)
 
 const SPEED := 5.0
@@ -13,9 +14,12 @@ const REACH := 6.0
 const FLY_SPEED := 14.0
 const CLIMB_SPEED := 3.0
 const MOUSE_SENSITIVITY := 0.0023
-const FOUNDATION_COST := {"stone": 4}
-const TOOLS := ["dig", "fill", "ladder", "foundation", "pipe", "generator", "turbine", "filter"]
-const TOOL_NAMES := ["Abbauhammer", "Spritzbeton", "Leiter", "Foundation", "Rohr", "Generator", "Luftturbine", "Luftfilter"]
+## Tools that are always at hand. Everything else in the bar comes from the inventory.
+const TOOLS := {"dig": "Abbauhammer", "fill": "Spritzbeton"}
+const QUICKBAR_SIZE := 10
+## How far the ore scanner reaches in metres, and how long it shows and rests.
+const SCAN_REACH := 26
+const SCAN_SECONDS := 12.0
 
 const MAX_HEALTH := 100.0
 ## Oxygen the player uses, in cubic metres per second.
@@ -31,12 +35,19 @@ const POISONING := 0.8
 const HEALING := 0.5
 
 var world: World
-## Cubic metres of each item. Digging adds fractions, the HUD shows whole numbers.
-var inventory := {"stone": 0.0, "iron": 0.0, "coal": 0.0, "wood": 12.0}
+## Pieces of each item, see items.gd. Digging adds fractions, the HUD shows whole numbers.
+var inventory := {}
+## Everything ever collected, for the goals.
+var collected := {}
+## What the number keys select. Can be changed in the inventory.
+var quickbar: Array[String] = ["dig", "fill", "ladder", "foundation", "pipe", "belt",
+		"smelter", "generator", "turbine", "filter"]
 var tool_index := 0
 var dig_progress := 0.0
 ## Direction for the next pipe. ZERO follows the side you point at.
 var pipe_direction := Vector3i.ZERO
+## Extra quarter turns for the next machine or belt.
+var extra_turns := 0
 var health := MAX_HEALTH
 ## Shares of oxygen and poison in the air around the player, from 0 to 1.
 var oxygen := 1.0
@@ -57,6 +68,15 @@ var _preview_box := BoxMesh.new()
 var _preview_ball := SphereMesh.new()
 var _preview_material := StandardMaterial3D.new()
 var _debris := CPUParticles3D.new()
+var _arrow := MeshInstance3D.new()
+var _scan_pause := 0.0
+
+
+func _init() -> void:
+	for id: String in Items.DATA:
+		inventory[id] = 0.0
+		collected[id] = 0.0
+	inventory.wood = 12.0
 
 
 func _ready() -> void:
@@ -97,6 +117,12 @@ func _ready() -> void:
 	_preview.top_level = true
 	_preview.visible = false
 	add_child(_preview)
+	# Shows the front of a machine and the direction of a belt.
+	_arrow.mesh = PrismMesh.new()
+	_arrow.mesh.size = Vector3(0.5, 0.5, 0.08)
+	_arrow.material_override = _preview_material
+	_arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_preview.add_child(_arrow)
 	_create_debris()
 
 
@@ -113,10 +139,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _has_mouse():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			select_tool(wrapi(tool_index - 1, 0, TOOLS.size()))
+			select_tool(wrapi(tool_index - 1, 0, QUICKBAR_SIZE))
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			select_tool(wrapi(tool_index + 1, 0, TOOLS.size()))
-		elif event.button_index == MOUSE_BUTTON_LEFT and TOOLS[tool_index] != "dig":
+			select_tool(wrapi(tool_index + 1, 0, QUICKBAR_SIZE))
+		elif event.button_index == MOUSE_BUTTON_LEFT and tool() != "dig":
 			use_tool()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
@@ -124,7 +150,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.physical_keycode == KEY_X:
 			dismantle()
 		elif event.physical_keycode == KEY_R:
-			turn_pipe()
+			turn()
+		elif event.physical_keycode == KEY_V:
+			scan()
 		elif event.physical_keycode == KEY_E:
 			interact()
 		elif event.keycode == KEY_F1:
@@ -134,8 +162,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_F3 and is_cheating:
 			position = House.START
 			velocity = Vector3.ZERO
-		elif event.keycode >= KEY_1 and event.keycode < KEY_1 + TOOLS.size():
-			select_tool(event.keycode - KEY_1)
+		elif event.keycode == KEY_F4 and is_cheating:
+			world.cloud.skip()
+		elif slot_of(event) >= 0:
+			select_tool(slot_of(event))
 
 
 func _physics_process(delta: float) -> void:
@@ -150,8 +180,9 @@ func _physics_process(delta: float) -> void:
 	else:
 		walk(input, _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE), delta)
 	_breathe(delta)
+	_scan_pause -= delta
 
-	var using_hammer: bool = TOOLS[tool_index] == "dig"
+	var using_hammer := tool() == "dig"
 	var hit := aim()
 	var on_ground := _is_ground(hit)
 	aimed_name = ""
@@ -223,8 +254,28 @@ func _fits(at: Vector3) -> bool:
 	return true
 
 
+## The slot of the bar that belongs to a number key, or -1. The 0 is the tenth.
+static func slot_of(event: InputEventKey) -> int:
+	if event.keycode < KEY_0 or event.keycode > KEY_9:
+		return -1
+	return wrapi(event.keycode - KEY_1, 0, QUICKBAR_SIZE)
+
+
+func tool() -> String:
+	return quickbar[tool_index]
+
+
+## Selects a tool or item. If it is not in the bar yet, it takes the current slot,
+## but never the one of the hammer or the concrete.
+func select_item(id: String) -> void:
+	if not quickbar.has(id):
+		quickbar[QUICKBAR_SIZE - 1 if TOOLS.has(tool()) else tool_index] = id
+	select_tool(quickbar.find(id))
+
+
 func select_tool(index: int) -> void:
 	tool_index = index
+	extra_turns = 0
 	changed.emit()
 
 
@@ -254,7 +305,7 @@ func update_dig(active: bool, hit: Dictionary, delta: float) -> void:
 	for material: String in loot:
 		var drop: String = Ground.DATA[material].drop
 		if drop != "":
-			inventory[drop] += loot[material]
+			_gain(drop, loot[material])
 	_throw_debris(hit, Ground.DATA[id].color)
 	changed.emit()
 
@@ -265,7 +316,7 @@ func _chop(hit: Dictionary, delta: float) -> void:
 		return
 	dig_progress = 0.0
 	world.forest.chop(hit.shape)
-	inventory.wood += Forest.WOOD_PER_TREE
+	_gain("wood", Forest.WOOD_PER_TREE)
 	_throw_debris(hit, Color(0.4, 0.3, 0.2))
 	changed.emit()
 
@@ -279,73 +330,183 @@ func _throw_debris(hit: Dictionary, color: Color) -> void:
 
 func use_tool() -> void:
 	var hit := aim()
-	if TOOLS[tool_index] == "foundation":
+	var item := tool()
+	if item == "foundation":
 		var spot := _floor_point(hit)
 		if spot == Vector3.INF:
 			return
 		var free := world.nearest_foundation_cell(spot)
 		if free == World.NO_CELL:
 			message.emit("Hier fehlt Platz: Hebe den Raum erst aus, etwa 2 Meter hoch.")
-		elif _pay(FOUNDATION_COST):
+		elif _use_up(item):
 			world.place_foundation(free)
 		changed.emit()
 		return
-	if hit.is_empty() or (hit.collider is Machine and TOOLS[tool_index] != "pipe"):
+	if hit.is_empty() or (hit.collider is Machine and item != "pipe"):
 		return
-	if TOOLS[tool_index] == "pipe":
-		_place_pipe(hit)
-	elif TOOLS[tool_index] == "ladder":
-		_place_ladder(hit)
-	elif TOOLS[tool_index] == "fill":
-		_spray(hit)
-	else:
-		var cell := _target_cell(hit)
-		var type: String = TOOLS[tool_index]
-		if not world.can_place_machine(cell):
-			message.emit("Braucht 2×2 Foundations und 2 Meter freie Höhe.")
-		elif _is_in_the_way(cell, Machine.SIZE):
-			message.emit("Du stehst im Weg.")
-		elif _pay(Machine.TYPES[type].cost):
-			world.place_machine(type, cell)
+	match item:
+		"pipe":
+			_place_pipe(hit)
+		"ladder":
+			_place_ladder(hit)
+		"fill":
+			_spray(hit)
+		"belt":
+			_place_belt(_target_cell(hit))
+		_:
+			_place_machine(item, _target_cell(hit))
 	changed.emit()
 
 
-## Takes down the machine, pipe, ladder or foundation under the crosshair and returns its material.
+func _place_belt(cell: Vector3i) -> void:
+	if not world.can_place_belt(cell):
+		message.emit("Förderbänder brauchen eine freie Foundation.")
+	elif world.belts.has(cell) or _use_up("belt"):
+		# Turning a belt that is already there costs nothing.
+		world.place_belt(cell, _belt_direction())
+
+
+func _place_machine(type: String, cell: Vector3i) -> void:
+	if not world.can_place_machine(cell):
+		message.emit("Braucht 2×2 Foundations und 2 Meter freie Höhe.")
+	elif _is_in_the_way(cell, Machine.SIZE):
+		message.emit("Du stehst im Weg.")
+	elif _use_up(type):
+		world.place_machine(type, cell, _machine_turns())
+
+
+## Takes down whatever is under the crosshair. You get the piece itself back, and what was in it.
 func dismantle() -> void:
 	var target: Object = aim().get("collider")
 	if target is Machine:
-		_refund(target.refund())
+		_refund(target.type, target.stock)
 		world.remove_machine(target)
+	elif target is Belt:
+		_refund("belt", target.contents())
+		world.remove_belt(target)
 	elif target is Pipe:
-		_refund(Pipe.COST)
+		_refund("pipe")
 		world.remove_pipe(target)
 	elif target is Ladder:
-		_refund(Ladder.COST)
+		_refund("ladder")
 		world.remove_ladder(target)
 	elif target is Foundation:
 		if world.remove_foundation(target):
-			_refund(FOUNDATION_COST)
+			_refund("foundation")
 		else:
-			message.emit("Baue zuerst die Maschine ab.")
+			message.emit("Baue zuerst ab, was darauf steht.")
 	changed.emit()
 
 
-## Opens the door or fills the generator under the crosshair with coal.
+## Opens the door, or empties the machine under the crosshair and fills it up again.
 func interact() -> void:
 	var target: Object = aim().get("collider")
 	if target is House.Door:
 		target.open()
 		return
 	var machine := target as Machine
-	if machine == null or machine.type != "generator":
+	if machine == null:
 		return
-	var amount := minf(Machine.MAX_FUEL - machine.fuel, inventory.coal)
-	if amount < 0.1:
-		message.emit("Du hast keine Kohle." if inventory.coal < 0.1 else "Der Generator ist voll.")
-		return
-	inventory.coal -= amount
-	machine.fuel += amount
+	var moved := false
+	for item: String in Machine.TYPES[machine.type].makes:
+		var ready := floorf(machine.amount(item))
+		if ready > 0.0:
+			machine.add(item, -ready)
+			_gain(item, ready)
+			moved = true
+	var missing: PackedStringArray = []
+	for item: String in Machine.TYPES[machine.type].holds:
+		var number := minf(machine.room_for(item), inventory[item])
+		if number >= 0.1:
+			machine.add(item, number)
+			inventory[item] -= number
+			moved = true
+		elif machine.amount(item) < 1.0:
+			missing.append(Items.DATA[item].name)
+	if not missing.is_empty():
+		message.emit("Dir fehlt: " + ", ".join(missing))
+	elif not moved:
+		message.emit("Hier gibt es gerade nichts zu holen oder einzufüllen.")
 	changed.emit()
+
+
+## True if the inventory has everything for one crafting step.
+func can_craft(id: String) -> bool:
+	var cost: Dictionary = Items.DATA[id].cost
+	return is_cheating or cost.keys().all(
+			func(item: String) -> bool: return inventory[item] >= cost[item])
+
+
+func craft(id: String) -> bool:
+	if not can_craft(id):
+		return false
+	var cost: Dictionary = Items.DATA[id].cost
+	if not is_cheating:
+		for item: String in cost:
+			inventory[item] -= cost[item]
+	inventory[id] += Items.DATA[id].get("makes", 1)
+	changed.emit()
+	return true
+
+
+## Takes one piece out of the inventory to build it. Small parts are made on the spot,
+## machines have to be crafted first.
+func _use_up(id: String) -> bool:
+	if is_cheating:
+		return true
+	if inventory[id] < 1.0:
+		var cost := Items.cost_text(Items.DATA[id].cost)
+		if Items.DATA[id].group == Items.MACHINE:
+			message.emit("%s fehlt im Inventar. Mit Tab herstellen: %s" % [Items.DATA[id].name, cost])
+			return false
+		if not craft(id):
+			message.emit("Nicht genug Material: " + cost)
+			return false
+	inventory[id] -= 1.0
+	return true
+
+
+func _gain(item: String, number: float) -> void:
+	inventory[item] += number
+	collected[item] += number
+	gained.emit(item, number)
+
+
+func _refund(id: String, inside := {}) -> void:
+	inventory[id] += 1.0
+	for item: String in inside:
+		inventory[item] += inside[item]
+
+
+## Marks the nearest iron and coal in the rock.
+func scan() -> void:
+	if _scan_pause > 0.0:
+		return
+	_scan_pause = SCAN_SECONDS
+	var found := false
+	for id: String in [Ground.IRON, Ground.COAL]:
+		var place := world.find_ore(id, camera.global_position, SCAN_REACH)
+		if place != Vector3.INF:
+			found = true
+			_show_marker(place, "%s\n%d m" % [Items.DATA[id].name, camera.global_position.distance_to(place)],
+					Color(1.0, 0.6, 0.35) if id == Ground.IRON else Color(0.75, 0.85, 1.0))
+	if not found:
+		message.emit("Kein Erz in %d Metern Umkreis." % SCAN_REACH)
+
+
+func _show_marker(at: Vector3, text: String, color: Color) -> void:
+	var marker := Label3D.new()
+	marker.text = "◆\n" + text
+	marker.modulate = color
+	marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	marker.no_depth_test = true
+	marker.fixed_size = true
+	marker.pixel_size = 0.0011
+	marker.font_size = 34
+	marker.outline_size = 10
+	marker.position = at
+	world.add_child(marker)
+	get_tree().create_timer(SCAN_SECONDS).timeout.connect(marker.queue_free)
 
 
 func _breathe(delta: float) -> void:
@@ -362,7 +523,7 @@ func _breathe(delta: float) -> void:
 		poison = room.poison_share()
 	else:
 		oxygen = 1.0
-		poison = 1.0
+		poison = world.cloud.share_at(head)
 
 	if is_cheating:
 		return
@@ -407,8 +568,11 @@ func _rock_point(hit: Dictionary) -> Vector3:
 	return hit.position - hit.normal * 0.1
 
 
-## Steps through the directions for the next pipe: automatic, then all six.
-func turn_pipe() -> void:
+## Turns the next piece. Pipes step through automatic and then all six directions.
+func turn() -> void:
+	if tool() != "pipe":
+		extra_turns = (extra_turns + 1) % 4
+		return
 	var choices: Array[Vector3i] = [Vector3i.ZERO]
 	choices.append_array(Pipe.DIRECTIONS)
 	pipe_direction = choices[(choices.find(pipe_direction) + 1) % choices.size()]
@@ -422,7 +586,7 @@ func _place_pipe(hit: Dictionary) -> void:
 	var place := _pipe_place(hit)
 	if not world.can_place_pipe(place.cell):
 		message.emit("Hier ist kein Platz für ein Rohr.")
-	elif _pay(Pipe.COST):
+	elif _use_up("pipe"):
 		world.place_pipe(place.cell, place.direction)
 	changed.emit()
 
@@ -447,7 +611,7 @@ func _place_ladder(hit: Dictionary) -> void:
 	var place := _ladder_place(hit)
 	if place.is_empty():
 		message.emit("Leitern brauchen eine Wand.")
-	elif _pay(Ladder.COST):
+	elif _use_up("ladder"):
 		world.place_ladder(place.position, place.normal)
 	changed.emit()
 
@@ -488,7 +652,7 @@ func _floor_point(hit: Dictionary) -> Vector3:
 
 ## The grid cell the selected machine would go to.
 func _target_cell(hit: Dictionary) -> Vector3i:
-	if hit.collider is Foundation:
+	if hit.collider is Foundation or hit.collider is Belt:
 		return hit.collider.cell
 	return world.foundation_cell_at(hit.position)
 
@@ -498,21 +662,17 @@ func _is_in_the_way(cell: Vector3i, size: Vector3i) -> bool:
 			AABB(global_position - Vector3(0.35, 0, 0.35), Vector3(0.7, 1.75, 0.7)))
 
 
-func _pay(cost: Dictionary) -> bool:
-	if is_cheating:
-		return true
-	for item: String in cost:
-		if inventory[item] < cost[item]:
-			message.emit("Nicht genug Material: " + Hud.cost_text(cost))
-			return false
-	for item: String in cost:
-		inventory[item] -= cost[item]
-	return true
+## Belts run where you look, machines turn their front to you.
+func _belt_direction() -> Vector3i:
+	return _direction(roundi(rotation.y / (PI / 2.0)) + 2 + extra_turns)
 
 
-func _refund(cost: Dictionary) -> void:
-	for item: String in cost:
-		inventory[item] += cost[item]
+func _machine_turns() -> int:
+	return posmod(roundi(rotation.y / (PI / 2.0)) + extra_turns, 4)
+
+
+static func _direction(turns: int) -> Vector3i:
+	return Vector3i((Basis(Vector3.UP, turns * PI / 2.0) * Vector3.BACK).round())
 
 
 func _has_mouse() -> bool:
@@ -521,7 +681,8 @@ func _has_mouse() -> bool:
 
 func _update_preview(hit: Dictionary) -> void:
 	_preview.visible = false
-	match TOOLS[tool_index]:
+	_arrow.visible = false
+	match tool():
 		"dig":
 			pass
 		"fill":
@@ -561,12 +722,21 @@ func _update_preview(hit: Dictionary) -> void:
 			var free := world.nearest_foundation_cell(spot)
 			var ok := free != World.NO_CELL
 			_show_box(free if ok else world.foundation_cell_at(spot), Vector3(1.0, 0.15, 1.0), ok)
+		"belt":
+			if hit.is_empty() or hit.collider is Machine:
+				return
+			var cell := _target_cell(hit)
+			_show_box(cell, Vector3(1.0, Belt.HEIGHT, 1.0), world.can_place_belt(cell))
+			_show_arrow(_belt_direction(), 0.0)
 		_:
 			if hit.is_empty() or hit.collider is Machine:
 				return
 			var cell := _target_cell(hit)
+			if tool() == "drill" and world.can_place_machine(cell):
+				aimed_name = "Hier liegt: " + Items.DATA[world.ore_below(cell)].name
 			_show_box(cell, Vector3(Machine.SIZE),
 					world.can_place_machine(cell) and not _is_in_the_way(cell, Machine.SIZE))
+			_show_arrow(_direction(_machine_turns()), 1.3)
 
 
 func _show_box(cell: Vector3i, size: Vector3, ok: bool) -> void:
@@ -578,8 +748,16 @@ func _show_box(cell: Vector3i, size: Vector3, ok: bool) -> void:
 	_tint_preview(ok)
 
 
+## A flat arrow on the floor, or on top of a belt.
+func _show_arrow(direction: Vector3i, distance: float) -> void:
+	_arrow.visible = true
+	_arrow.basis = Basis(Vector3.UP, atan2(direction.x, direction.z)) * Basis(Vector3.RIGHT, PI / 2.0)
+	_arrow.position = Vector3(direction) * distance
+	_arrow.position.y = 0.25 - _preview_box.size.y / 2.0 + (0.0 if distance else 0.2)
+
+
 func _tint_preview(ok: bool) -> void:
-	_preview_material.albedo_color = Color(0.3, 1.0, 0.5, 0.18) if ok else Color(1.0, 0.25, 0.2, 0.18)
+	_preview_material.albedo_color = Color(0.3, 1.0, 0.5, 0.25) if ok else Color(1.0, 0.25, 0.2, 0.25)
 
 
 func _create_debris() -> void:

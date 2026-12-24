@@ -3,7 +3,6 @@ extends StaticBody3D
 ## One metre of air pipe. It joins up to two neighbours, along any axis.
 ## Two neighbours in line make a straight piece, two around a corner make a curve.
 
-const COST := {"iron": 1}
 const RADIUS := 0.22
 const DIRECTIONS: Array[Vector3i] = [
 	Vector3i.UP, Vector3i.DOWN, Vector3i.LEFT, Vector3i.RIGHT, Vector3i.FORWARD, Vector3i.BACK]

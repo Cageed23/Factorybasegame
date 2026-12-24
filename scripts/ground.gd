@@ -24,12 +24,9 @@ const COAL_SHARE := 0.08
 ## Share of the rock that can never be dug. You have to plan around it.
 const HARD_SHARE := 0.22
 
-## The soil on top of the rock is this many metres thick.
-const DIRT_DEPTH := 4.0
-
 ## The vein pattern is a cube of this many metres that repeats.
 const VEIN_SIZE := 64
-## The shader knows the height of the surface in a square of this many metres.
+## The shader knows the height of the surface and the soil in a square of this many metres.
 const MAP_SIZE := 512
 
 static var _rock: ImageTexture
@@ -48,7 +45,7 @@ func _init(generator: WorldGenerator) -> void:
 
 ## Material of untouched ground. The same rules are in shaders/rock.gdshader, so what you see is what you dig.
 func material_at(point: Vector3) -> String:
-	if point.y > _generator.hill_height(point.x, point.z) - DIRT_DEPTH:
+	if point.y > _generator.hill_height(point.x, point.z) - _generator.soil_depth(point.x, point.z):
 		return DIRT
 	if _hard.has(point):
 		return HARD
@@ -57,6 +54,10 @@ func material_at(point: Vector3) -> String:
 	if _coal.has(point):
 		return COAL
 	return STONE
+
+
+func vein(id: String) -> VeinField:
+	return _iron if id == IRON else _coal
 
 
 func create_material() -> ShaderMaterial:
@@ -76,7 +77,6 @@ func create_material() -> ShaderMaterial:
 	material.set_shader_parameter("iron_threshold", _iron.threshold)
 	material.set_shader_parameter("coal_threshold", _coal.threshold)
 	material.set_shader_parameter("vein_size", float(VEIN_SIZE))
-	material.set_shader_parameter("dirt_depth", DIRT_DEPTH)
 	for id: String in DATA:
 		material.set_shader_parameter(id + "_color", DATA[id].color)
 	return material
@@ -106,11 +106,13 @@ static func _create_rock_textures() -> void:
 
 
 func _create_surface_map() -> void:
-	var image := Image.create(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RF)
+	var image := Image.create(MAP_SIZE, MAP_SIZE, false, Image.FORMAT_RGF)
 	for y in MAP_SIZE:
 		for x in MAP_SIZE:
-			var height := _generator.hill_height(x + 0.5 - MAP_SIZE / 2.0, y + 0.5 - MAP_SIZE / 2.0)
-			image.set_pixel(x, y, Color(height, 0, 0))
+			var east := x + 0.5 - MAP_SIZE / 2.0
+			var south := y + 0.5 - MAP_SIZE / 2.0
+			image.set_pixel(x, y, Color(
+					_generator.hill_height(east, south), _generator.soil_depth(east, south), 0))
 	_surface = ImageTexture.create_from_image(image)
 
 
@@ -133,6 +135,10 @@ class VeinField:
 
 	func has(point: Vector3) -> bool:
 		return _sample(point) > threshold
+
+	## True well inside a vein. Quick, because it looks at one value only.
+	func is_rich(cell: Vector3i) -> bool:
+		return _value(cell) / 255.0 > threshold + 0.03
 
 	## Blends the eight nearest values, exactly like the graphics card does.
 	func _sample(point: Vector3) -> float:
