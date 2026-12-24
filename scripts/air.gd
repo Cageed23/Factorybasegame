@@ -7,7 +7,7 @@ extends RefCounted
 ## through the open door of the safehouse, and through its old walls.
 const BREACH_FLOW := 5.0
 const DOOR_FLOW := 1.0
-const WALL_FLOW := 0.1
+const WALL_FLOW := 0.18
 
 const SIDES: Array[Vector3i] = [
 	Vector3i.LEFT, Vector3i.RIGHT, Vector3i.UP, Vector3i.DOWN, Vector3i.FORWARD, Vector3i.BACK]

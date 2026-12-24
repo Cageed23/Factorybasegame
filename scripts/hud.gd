@@ -8,7 +8,8 @@ Linksklick benutzen, zum Abbauen gedrückt halten
 1 bis 0 oder Mausrad: Leiste
 Tab Inventar und Herstellen
 V Eisen und Kohle suchen
-E Tür, Maschine füllen und leeren
+E Tür, Maschine füllen und leeren, pflücken
+F essen · G Gasmaske · Q Stimpack
 R drehen · X Gebautes abbauen
 F1 Cheats · Esc Maus frei"
 const HEADER_COLOR := Color(1.0, 0.72, 0.38)
@@ -23,6 +24,8 @@ var _progress := ProgressBar.new()
 var _gauges := {}
 var _room := Label.new()
 var _warning := Label.new()
+var _mask := ColorRect.new()
+var _mask_text := Label.new()
 var _danger := ColorRect.new()
 var _death := Label.new()
 var _cheats := Label.new()
@@ -49,6 +52,11 @@ func _ready() -> void:
 	root.theme.set_color("font_outline_color", "Label", Color(0, 0, 0, 0.75))
 	add_child(root)
 
+	_mask.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mask.material = ShaderMaterial.new()
+	_mask.material.shader = load("res://shaders/mask.gdshader")
+	root.add_child(_mask)
 	_danger.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_danger.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_danger.color = Color(0.5, 0.0, 0.0, 0.0)
@@ -141,11 +149,19 @@ func _process(delta: float) -> void:
 func _update_air() -> void:
 	_gauges.oxygen.value = player.oxygen
 	_gauges.poison.value = player.poison
+	_gauges.food.value = player.food
 	_gauges.health.value = player.health / Player.MAX_HEALTH
 	var place := "Draußen" if player.room == null else "Raum: %d m³" % int(player.room.volume())
 	_room.text = "%s\nStrom: %d erzeugt, %d benötigt" % [
 			place, player.world.power_supply, player.world.power_demand]
-	if player.poison > Player.MAX_POISON:
+	var seconds := ceili(player.mask_seconds())
+	_mask.visible = player.is_masked
+	_mask.material.set_shader_parameter("mist", 1.0 - smoothstep(0.0, 25.0, player.mask_seconds()))
+	_mask_text.visible = player.inventory.mask >= 1.0
+	_mask_text.text = "Maske %s: %d:%02d min" % ["auf" if player.is_masked else "ab", seconds / 60, seconds % 60]
+	if player.is_masked and player.poison > Player.MAX_POISON and seconds > 0:
+		_warning.text = "Die Filterpatrone ist gleich leer!" if seconds < 25 else ""
+	elif player.poison > Player.MAX_POISON:
 		_warning.text = "Gift in der Luft!"
 	elif player.oxygen < Player.NO_OXYGEN:
 		_warning.text = "Kein Sauerstoff! Du erstickst!"
@@ -153,10 +169,14 @@ func _update_air() -> void:
 		_warning.text = "Der Sauerstoff wird knapp!"
 	elif player.room and not player.room.breaches.is_empty():
 		_warning.text = "Leck zur Oberfläche! Mit Spritzbeton abdichten."
+	elif player.food <= 0.0:
+		_warning.text = "Du verhungerst!"
 	elif player.world.has_power_failed():
 		_warning.text = "Stromausfall! Der Generator braucht Kohle."
 	elif player.world.fuel_seconds() < World.LOW_FUEL:
 		_warning.text = "Die Kohle reicht noch %d Sekunden" % ceili(player.world.fuel_seconds())
+	elif player.food < Player.LOW_FOOD:
+		_warning.text = "Du hast Hunger. Iss mit F eine Kartoffel."
 	else:
 		_warning.text = ""
 	_danger.color.a = 0.55 * (1.0 - player.health / Player.MAX_HEALTH)
@@ -187,6 +207,7 @@ func _create_gauges(root: Control) -> void:
 	for gauge: Array in [
 			["oxygen", "Sauerstoff", Color(0.35, 0.7, 0.95)],
 			["poison", "Gift", Color(0.7, 0.75, 0.2)],
+			["food", "Nahrung", Color(0.80, 0.58, 0.25)],
 			["health", "Gesundheit", Color(0.8, 0.3, 0.25)]]:
 		var row := HBoxContainer.new()
 		var label := Label.new()
@@ -207,6 +228,7 @@ func _create_gauges(root: Control) -> void:
 		box.add_child(row)
 		_gauges[gauge[0]] = bar
 	box.add_child(_room)
+	box.add_child(_mask_text)
 	for id: String in Items.DATA:
 		if Items.DATA[id].group == Items.RAW:
 			var row := HBoxContainer.new()

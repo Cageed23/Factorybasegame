@@ -5,7 +5,7 @@ umgeben von hohen Felsen. Nach 10 Minuten strömt Gift über die Felskante ins T
 gräbst du dir unter der Erde einen Bunker und baust ihn zur Fabrik aus.
 
 **Stand:** Technik-Prototyp mit glattem, frei grabbarem Gestein. Graben, Bauen, Strom,
-Luft, Inventar und Förderbänder funktionieren. Wasser, Nahrung, Ton und Speichern gibt es noch nicht.
+Luft, Inventar, Förderbänder, Ausflüge und Pflanzen funktionieren. Wasser, Ton und Speichern gibt es noch nicht.
 Alle Grafiken sind Platzhalter.
 
 ## Projekt öffnen
@@ -24,7 +24,10 @@ Alle Grafiken sind Platzhalter.
 | Tab | Inventar öffnen, Bauteile und Maschinen herstellen |
 | V | nächstes Eisenerz und nächste Kohle anzeigen |
 | X | Gebautes abbauen, es kommt samt Inhalt ins Inventar |
-| E | Tür öffnen, Maschine leeren und auffüllen |
+| E | Tür öffnen, Maschine leeren und auffüllen, Pflanzen ernten |
+| F | Kartoffel essen |
+| G | Gasmaske auf- und absetzen |
+| Q | Stimpack benutzen |
 | R | Rohr, Förderband oder Maschine drehen, nach dem Tod neu anfangen |
 | H | Hilfe ein- und ausblenden |
 | F1 | Cheat-Modus zum Testen an und aus |
@@ -71,6 +74,17 @@ F3 zurück ins Safehouse. F4 spult das Gift vor: erst bis zur Ankunft, dann bis 
 - Gräbst du bis zur Oberfläche, strömt Gift ein. Mit **Spritzbeton** dichtest du Lecks ab
   und trennst Höhlen voneinander.
 
+## Ausflüge und Garten
+
+- Im Tal wachsen **Wildkartoffeln** (weiße Blüten). Sie geben Kartoffeln und **Samen**.
+- Wo das Gift ist, wachsen weiter draußen leuchtende **Giftblüten**. Daraus werden **Stimpacks**
+  und der **Giftbrenner**, der Gift aus dem Raum saugt und Strom daraus macht.
+- Die **Gasmaske** hält das Gift ab, solange sie eine **Filterpatrone** hat. Eine reicht 75 Sekunden.
+  Ohne Maske überlebst du draußen nur etwa 50 Sekunden.
+- Ein Samen bepflanzt einen **Pflanztrog** für immer. Mit zwei Lampen in der Nähe gibt er alle
+  4 Minuten zwei Kartoffeln und erzeugt Sauerstoff. Zwei Tröge ersetzen, was du atmest.
+- Ein voller Magen reicht 15 Minuten.
+
 ## Grubenlampen
 
 Lampen hängst du an Fels, Boden oder Hauswände. Ihr Licht zeigt, wie es dem Raum geht:
@@ -97,6 +111,7 @@ Lampen hängst du an Fels, Boden oder Hauswände. Ihr Licht zeigt, wie es dem Ra
 | `scripts/inventory_screen.gd` | Inventar und Herstellen |
 | `scripts/belt.gd` | Förderbänder |
 | `scripts/lamp.gd` | Grubenlampen und ihre Farben |
+| `scripts/wild_plant.gd` | Wildkartoffeln und Giftblüten im Tal |
 | `scripts/goals.gd` | Die Ziele am Anfang |
 | `scripts/pipe.gd`, `scripts/ladder.gd` | Rohre und Leitern |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |
@@ -122,6 +137,7 @@ Immer nur eine Sache ändern, speichern und mit F5 ausprobieren.
 6. **Mehr Zeit bis zum Gift:** In `poison_cloud.gd` den Wert `DELAY` von `600.0` auf `1200.0` setzen.
 7. **Eigenes Ziel:** In `goals.gd` eine Zeile mit `_add(...)` ergänzen, zum Beispiel 50 Eisenbarren sammeln.
 8. **Eigene Lichtfarbe:** In `lamp.gd` bei `State.GOOD` die Farbe ändern. Die drei Zahlen sind Rot, Grün und Blau von 0 bis 1.
+9. **Reichere Ernte:** In `machine.gd` den Wert `HARVEST` von `2.0` auf `4.0` setzen.
 
 ## Tests
 
@@ -130,6 +146,7 @@ godot --headless --path . --script res://tests/test_building.gd
 godot --headless --path . --script res://tests/test_air.gd
 godot --headless --path . --script res://tests/test_world.gd
 godot --headless --path . --script res://tests/test_factory.gd
+godot --headless --path . --script res://tests/test_garden.gd
 ```
 
 ## Verwendete Software

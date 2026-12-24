@@ -11,21 +11,38 @@ const TYPES := {
 			"body": Color(0.36, 0.33, 0.30), "light": Color(1.0, 0.45, 0.12)},
 	"generator": {"power": 10, "holds": {"coal": 20}, "makes": [],
 			"body": Color(0.46, 0.27, 0.13), "light": Color(1.0, 0.6, 0.2)},
+	"burner": {"power": 6, "holds": {}, "makes": [],
+			"body": Color(0.36, 0.20, 0.42), "light": Color(0.85, 0.35, 1.0)},
 	"turbine": {"power": -5, "holds": {}, "makes": [],
 			"body": Color(0.22, 0.30, 0.42), "light": Color(0.4, 0.75, 1.0)},
 	"filter": {"power": -3, "holds": {}, "makes": [],
 			"body": Color(0.24, 0.36, 0.34), "light": Color(0.35, 1.0, 0.65)},
+	"planter": {"power": 0, "holds": {"seed": 1}, "makes": ["potato"],
+			"body": Color(0.34, 0.24, 0.16), "light": Color.WHITE},
 	"drill": {"power": -2, "holds": {}, "makes": ["stone", "iron", "coal"],
 			"body": Color(0.55, 0.42, 0.10), "light": Color(1.0, 0.85, 0.3)},
-	"crate": {"power": 0, "holds": {}, "makes": ["stone", "iron", "coal", "wood", "ingot"],
+	"crate": {"power": 0, "holds": {}, "makes": ["stone", "iron", "coal", "wood", "ingot", "potato", "seed", "blossom"],
 			"body": Color(0.38, 0.28, 0.18), "light": Color.WHITE},
 }
 
 ## Generator: how long one coal burns.
 const SECONDS_PER_COAL := 12.0
+## Burner: cubic metres of poison it sucks in and burns per second, and how much it stores.
+const BURNER_FLOW := 1.0
+const BURNER_USE := 0.12
+const BURNER_TANK := 20.0
 ## Smelter: seconds per ingot, and how much coal that takes.
 const SECONDS_PER_INGOT := 2.0
 const COAL_PER_INGOT := 0.1
+## Planter: seconds until a harvest in full light, pieces per harvest, how many can wait
+## in it, and the oxygen its leaves make per second. A player breathes 0.3.
+const SECONDS_PER_HARVEST := 240.0
+const HARVEST := 2.0
+const MAX_HARVEST := 6.0
+const LEAF_OXYGEN := 0.15
+## Lamps it needs for full light, and how near they have to be, in metres.
+const LAMPS_NEEDED := 2
+const LAMP_REACH := 5.5
 ## Drill: seconds per piece.
 const SECONDS_PER_ORE := 3.0
 ## Smelter and drill stop when this many finished pieces lie in them.
@@ -46,6 +63,10 @@ var origin: Vector3i
 var turns := 0
 ## Item -> pieces inside the machine.
 var stock := {}
+## Planter: lamps that shine on it.
+var lamps := 0
+## Burner: stored poison in cubic metres.
+var gas := 0.0
 ## Drill: what lies below it.
 var ore := "stone"
 ## Turbine: true if pipes lead from its stub to the surface.
@@ -59,8 +80,9 @@ var powered := false:
 		_lamp_material.emission_energy_multiplier = 3.0 if value else 0.0
 
 var _rotor: Node3D
-## Smelter and drill: how far the current piece is, from 0 to 1.
+## Smelter, drill and planter: how far the current piece is, from 0 to 1.
 var _progress := 0.0
+var _plants: Array[Node3D] = []
 var _light := OmniLight3D.new()
 var _lamp_material := StandardMaterial3D.new()
 
@@ -125,6 +147,15 @@ func status() -> String:
 			var lasts := amount("coal") * SECONDS_PER_COAL
 			return "%s: %d von %d Kohle, reicht %d:%02d min · E nachfüllen" % [
 					text, ceili(amount("coal")), TYPES[type].holds.coal, int(lasts) / 60, int(lasts) % 60]
+		"planter":
+			if amount("seed") < 1.0:
+				return text + ": braucht einen Samen · E pflanzen"
+			var trouble := "" if lamps >= LAMPS_NEEDED else ", Licht von %d der %d Lampen" % [lamps, LAMPS_NEEDED]
+			return "%s: zu %d %% reif%s\n%d Kartoffeln fertig · E ernten" % [
+					text, int(_progress * 100.0), trouble, int(amount("potato"))]
+		"burner":
+			return "%s: %d von %d m³ Gift gespeichert%s" % [text, ceili(gas), int(BURNER_TANK),
+					"" if gas > 0.0 else ", braucht Gift im Raum"]
 		"smelter":
 			var state := "schmilzt" if powered else "voll" if amount("ingot") >= MAX_OUTPUT \
 					else "braucht Eisenerz" if amount("iron") < 1.0 else "braucht Kohle"
@@ -168,6 +199,21 @@ func work(room: Air.Room, outside: float, delta: float) -> void:
 			if powered and room and has_intake and room.oxygen_share() < 0.95:
 				room.add_oxygen(TURBINE_FLOW * delta)
 				room.add_poison(TURBINE_FLOW * SURFACE_POISON * outside * delta)
+		"planter":
+			# Without light nothing grows, and poison stops it too.
+			var light := float(mini(lamps, LAMPS_NEEDED)) / LAMPS_NEEDED
+			if room and amount("seed") >= 1.0 and light > 0.0 and room.poison_share() < Player.MAX_POISON:
+				room.add_oxygen(LEAF_OXYGEN * light * delta)
+				if amount("potato") < MAX_HARVEST and _finishes(light * delta / SECONDS_PER_HARVEST):
+					add("potato", HARVEST)
+			for plant in _plants:
+				plant.visible = amount("seed") >= 1.0
+				plant.scale = Vector3.ONE * lerpf(0.35, 1.0, 1.0 if amount("potato") >= 1.0 else _progress)
+		"burner":
+			if room:
+				var taken := minf(minf(BURNER_FLOW * delta, room.poison), BURNER_TANK - gas)
+				room.add_poison(-taken)
+				gas += taken
 		"filter":
 			if powered and room:
 				room.add_poison(-FILTER_FLOW * delta)
@@ -190,20 +236,32 @@ func _build() -> void:
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
 	shape.shape.size = Vector3(SIZE) * 0.96
-	shape.position.y = 1.0
+	if type == "planter":
+		shape.shape.size.y = 0.9
+	shape.position.y = shape.shape.size.y / 2.0 + 0.04
 	add_child(shape)
 
 	var body := _metal(TYPES[type].body)
 	var dark := _metal(Color(0.12, 0.13, 0.14))
 	_box(self, Vector3(1.9, 0.2, 1.9), Vector3(0, 0.1, 0), dark)
-	_box(self, Vector3(1.6, 1.1, 1.6), Vector3(0, 0.75, 0), body)
+	var height := 0.45 if type == "planter" else 1.1
+	_box(self, Vector3(1.6, height, 1.6), Vector3(0, 0.2 + height / 2.0, 0), body)
 	for x in [-0.75, 0.75]:
 		for z in [-0.75, 0.75]:
-			_box(self, Vector3(0.16, 1.3, 0.16), Vector3(x, 0.75, z), dark)
+			_box(self, Vector3(0.16, height + 0.2, 0.16), Vector3(x, 0.2 + height / 2.0, z), dark)
 
 	_rotor = Node3D.new()
 	add_child(_rotor)
 	match type:
+		"planter":
+			_box(self, Vector3(1.45, 0.06, 1.45), Vector3(0, 0.66, 0), _metal(Color(0.13, 0.09, 0.06)))
+			for x: float in [-0.4, 0.4]:
+				for z: float in [-0.4, 0.4]:
+					var plant := WildPlant.potato_model()
+					plant.position = Vector3(x, 0.68, z)
+					plant.rotation.y = x * 5.0 + z * 3.0
+					add_child(plant)
+					_plants.append(plant)
 		"smelter":
 			_cylinder(self, 0.34, 0.7, Vector3(-0.35, 1.6, -0.35), dark)
 			_box(self, Vector3(1.0, 0.5, 0.1), Vector3(0, 0.75, 0.8), dark)
@@ -242,7 +300,7 @@ func _build() -> void:
 	_lamp_material.albedo_color = color.darkened(0.6)
 	_lamp_material.emission_enabled = true
 	_lamp_material.emission = color
-	if type != "crate":
+	if type != "crate" and type != "planter":
 		_box(self, Vector3(0.3, 0.14, 0.06), Vector3(-0.5, 1.12, 0.82), _lamp_material)
 	_light.light_color = color
 	_light.omni_range = 7.0

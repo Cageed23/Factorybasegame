@@ -25,8 +25,14 @@ func _init(player: Player) -> void:
 			func() -> bool: return not _world.lamps.is_empty())
 	_add("Baue eine Luftturbine und führe Rohre bis nach draußen", _runs.bind("turbine"))
 	_add("Baue einen Luftfilter gegen das Gift", _runs.bind("filter"))
+	_add("Stelle eine Gasmaske und zwei Filterpatronen her (Tab)",
+			func() -> bool: return _player.inventory.mask >= 1.0 and _player.mask_seconds() >= 150.0)
+	_add("Such im Tal nach Wildkartoffeln und nimm Samen mit", _has.bind({"seed": 2}))
+	_add("Baue einen Pflanztrog mit zwei Lampen und pflanze einen Samen (E)", _grows)
 	_add("Hol einen Erzbohrer aus dem Inventar (Tab) und setz ihn über eine Ader", _runs.bind("drill"))
 	_add("Lass ein Förderband Kohle in den Generator bringen", func() -> bool: return _world.is_fuel_automatic)
+	_add("Setz die Maske auf (G) und hol Giftblüten aus dem vergifteten Tal", _has.bind({"blossom": 8}))
+	_add("Baue einen Giftbrenner. Er macht aus Gift Strom", _runs.bind("burner"))
 
 
 ## Call this regularly.
@@ -72,3 +78,8 @@ func _built(type: String) -> bool:
 func _runs(type: String) -> bool:
 	return _world.machine_list.any(func(machine: Machine) -> bool:
 		return machine.type == type and machine.powered and (type != "turbine" or machine.has_intake))
+
+
+func _grows() -> bool:
+	return _world.machine_list.any(func(machine: Machine) -> bool:
+		return machine.type == "planter" and machine.amount("seed") >= 1.0 and machine.lamps > 0)

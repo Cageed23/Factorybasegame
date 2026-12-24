@@ -26,6 +26,7 @@ var foundations := {}
 var machines := {}
 var ladders: Array[Ladder] = []
 var lamps: Array[Lamp] = []
+var plants: Array[WildPlant] = []
 ## Grid cell (Vector3i) -> Pipe.
 var pipes := {}
 ## Grid cell (Vector3i) -> Belt.
@@ -59,6 +60,9 @@ func _ready() -> void:
 	add_child(house)
 	forest.plant(generator)
 	add_child(forest)
+	plants = WildPlant.grow_all(generator)
+	for plant in plants:
+		add_child(plant)
 
 
 func _physics_process(delta: float) -> void:
@@ -69,9 +73,13 @@ func _physics_process(delta: float) -> void:
 	for machine in machine_list:
 		if machine.type == "turbine":
 			machine.has_intake = reaches_surface(machine)
+		elif machine.type == "planter":
+			machine.lamps = _lamps_near(machine)
 		machine.work(room_of(machine), cloud.share_at(machine.position), delta)
 	_move_goods(delta)
 	_check_lamps()
+	for plant in plants:
+		plant.grow(cloud.share_at(plant.position), delta)
 
 
 func room_of(machine: Machine) -> Air.Room:
@@ -331,7 +339,7 @@ func remove_lamp(lamp: Lamp) -> void:
 func fuel_seconds() -> float:
 	var least := INF
 	for machine in machine_list:
-		if machine.type == "generator" and machine.powered and power_demand > 0:
+		if machine.type == "generator" and machine.powered and power_demand > _burner_supply():
 			least = minf(least, machine.amount("coal") * Machine.SECONDS_PER_COAL)
 	return least
 
@@ -340,6 +348,23 @@ func fuel_seconds() -> float:
 func has_power_failed() -> bool:
 	return power_supply == 0 and power_demand > 0 \
 			and machine_list.any(func(machine: Machine) -> bool: return machine.type == "generator")
+
+
+func _burner_supply() -> int:
+	var supply := 0
+	for machine in machine_list:
+		if machine.type == "burner" and machine.powered:
+			supply += Machine.TYPES.burner.power
+	return supply
+
+
+func _lamps_near(machine: Machine) -> int:
+	var count := 0
+	for lamp in lamps:
+		if lamp.state != Lamp.State.NO_POWER \
+				and lamp.position.distance_to(machine.position + Vector3.UP) < Machine.LAMP_REACH:
+			count += 1
+	return count
 
 
 func is_power_weak() -> bool:
@@ -574,7 +599,7 @@ func _machine_cells(origin: Vector3i) -> Array[Vector3i]:
 	return cells
 
 
-## Generators burn coal while something needs power.
+## Burners and generators run while something needs power.
 ## If there isn't enough, the machines built last go without.
 func _update_power(delta: float) -> void:
 	power_supply = 0
@@ -583,13 +608,22 @@ func _update_power(delta: float) -> void:
 		var power: int = Machine.TYPES[machine.type].power
 		if power < 0:
 			power_demand -= power
+	# Poison is free, so the burners go first and coal only covers the rest.
+	for machine in machine_list:
+		if machine.type == "burner":
+			machine.powered = machine.gas > 0.0
+			if machine.powered:
+				power_supply += Machine.TYPES.burner.power
+				if power_demand > 0:
+					machine.gas = maxf(machine.gas - Machine.BURNER_USE * delta, 0.0)
+	var needs_coal := power_demand > power_supply
 	for machine in machine_list:
 		if machine.type == "generator":
-			if power_demand > 0:
+			if needs_coal:
 				machine.stock.coal = maxf(machine.amount("coal") - delta / Machine.SECONDS_PER_COAL, 0.0)
 			machine.powered = machine.amount("coal") > 0.0
 			if machine.powered:
-				power_supply += Machine.TYPES[machine.type].power
+				power_supply += Machine.TYPES.generator.power
 	var left := power_supply
 	for machine in machine_list:
 		var need: int = -Machine.TYPES[machine.type].power

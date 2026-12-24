@@ -3,7 +3,7 @@ extends Control
 ## The inventory (Tab): on the left what you carry, on the right what you can make.
 ## The game keeps running, so mind the poison.
 
-const SLOT := Vector2(74, 74)
+const SLOT := Vector2(62, 62)
 
 var player: Player
 
@@ -36,18 +36,18 @@ func _ready() -> void:
 	panel.add_child(columns)
 
 	var carried := VBoxContainer.new()
-	carried.custom_minimum_size.x = 460
+	carried.custom_minimum_size.x = 524
 	carried.add_theme_constant_override("separation", 8)
 	columns.add_child(carried)
-	for group: String in [Items.RAW, Items.PART, Items.MACHINE]:
+	for group: String in [Items.RAW, Items.PART, Items.GEAR, Items.MACHINE]:
 		carried.add_child(_title(group))
 		var grid := GridContainer.new()
-		grid.columns = 6
+		grid.columns = 8
 		for id: String in Items.DATA:
 			if Items.DATA[id].group == group:
 				grid.add_child(_create_slot(id))
 		carried.add_child(grid)
-	_details.custom_minimum_size = Vector2(460, 66)
+	_details.custom_minimum_size = Vector2(524, 66)
 	_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_details.add_theme_font_size_override("font_size", 14)
 	_details.modulate.a = 0.85
@@ -57,9 +57,12 @@ func _ready() -> void:
 	workshop.add_theme_constant_override("separation", 4)
 	columns.add_child(workshop)
 	workshop.add_child(_title("Herstellen"))
+	var recipes := GridContainer.new()
+	recipes.columns = 2
+	workshop.add_child(recipes)
 	for id: String in Items.DATA:
 		if Items.DATA[id].has("cost"):
-			workshop.add_child(_create_recipe(id))
+			recipes.add_child(_create_recipe(id))
 	var hint := Label.new()
 	hint.text = "Umschalt + Klick stellt fünfmal her"
 	hint.add_theme_font_size_override("font_size", 13)
@@ -104,7 +107,7 @@ func _input(event: InputEvent) -> void:
 
 ## Puts an item into a slot of the bar. If it was in another slot, the two swap.
 func put_in_bar(id: String, slot: int) -> void:
-	if id == "" or Items.DATA[id].group == Items.RAW:
+	if id == "" or Items.DATA[id].group in [Items.RAW, Items.GEAR]:
 		return
 	var before := player.quickbar.find(id)
 	if before >= 0:
@@ -145,7 +148,13 @@ func _create_slot(id: String) -> Control:
 	button.mouse_entered.connect(_describe.bind(id))
 	button.mouse_exited.connect(_describe.bind(""))
 	button.pressed.connect(func() -> void:
-		if Items.DATA[id].group != Items.RAW:
+		if id == "mask":
+			player.toggle_mask()
+		elif id == "potato":
+			player.eat()
+		elif id == "stimpack":
+			player.use_stimpack()
+		elif not Items.DATA[id].group in [Items.RAW, Items.GEAR]:
 			player.select_item(id)
 			close())
 	var count := Label.new()
@@ -175,7 +184,7 @@ func _create_recipe(id: String) -> Control:
 	var texts := VBoxContainer.new()
 	texts.mouse_filter = MOUSE_FILTER_IGNORE
 	texts.add_theme_constant_override("separation", -5)
-	texts.custom_minimum_size.x = 300
+	texts.custom_minimum_size.x = 196
 	row.add_child(texts)
 	var title := Label.new()
 	var makes: int = Items.DATA[id].get("makes", 1)
@@ -191,7 +200,7 @@ func _create_recipe(id: String) -> Control:
 	cost.add_theme_font_size_override("normal_font_size", 12)
 	texts.add_child(cost)
 	var button := Button.new()
-	button.text = "Herstellen"
+	button.text = "Bauen"
 	button.add_theme_font_size_override("font_size", 14)
 	button.focus_mode = FOCUS_NONE
 	button.mouse_entered.connect(_describe.bind(id))
@@ -213,7 +222,7 @@ func _describe(id: String) -> void:
 		_details.text = "Zeig auf etwas, um mehr zu erfahren. Klick auf ein Bauteil oder eine Maschine nimmt sie in die Hand."
 		return
 	_details.text = "%s: %s" % [Items.DATA[id].name, Items.DATA[id].text]
-	if Items.DATA[id].group != Items.RAW:
+	if not Items.DATA[id].group in [Items.RAW, Items.GEAR]:
 		_details.text += "\nTaste 1 bis 0 legt es auf diesen Platz der Leiste."
 
 

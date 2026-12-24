@@ -31,8 +31,17 @@ const NO_OXYGEN := 0.005
 const MAX_POISON := 0.15
 ## Health lost per second without oxygen and in pure poison, and won back in good air.
 const SUFFOCATION := 7.0
-const POISONING := 0.8
+const POISONING := 2.0
 const HEALING := 0.5
+## Seconds a cartridge of the gas mask lasts in pure poison.
+const CARTRIDGE_SECONDS := 75.0
+const STIMPACK_HEALTH := 50.0
+## A full stomach lasts this many seconds. One potato fills this share of it.
+const FOOD_SECONDS := 900.0
+const POTATO_FOOD := 0.2
+const LOW_FOOD := 0.25
+## Health lost per second with an empty stomach.
+const STARVING := 0.5
 
 var world: World
 ## Pieces of each item, see items.gd. Digging adds fractions, the HUD shows whole numbers.
@@ -53,6 +62,11 @@ var health := MAX_HEALTH
 var oxygen := 1.0
 var poison := 0.0
 var room: Air.Room
+## How full the stomach is, from 0 to 1.
+var food := 1.0
+var is_masked := false
+## Seconds left in the cartridge that is in the mask.
+var cartridge := 0.0
 var is_dead := false
 ## Cheat mode for testing: fly through rock, no damage, free building, fast digging.
 var is_cheating := false
@@ -153,6 +167,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			turn()
 		elif event.physical_keycode == KEY_V:
 			scan()
+		elif event.physical_keycode == KEY_G:
+			toggle_mask()
+		elif event.physical_keycode == KEY_F:
+			eat()
+		elif event.physical_keycode == KEY_Q:
+			use_stimpack()
 		elif event.physical_keycode == KEY_E:
 			interact()
 		elif event.keycode == KEY_F1:
@@ -189,6 +209,8 @@ func _physics_process(delta: float) -> void:
 	if using_hammer and on_ground:
 		aimed_name = Ground.DATA[world.material_at(_rock_point(hit))].name
 	elif not hit.is_empty() and hit.collider is Machine:
+		aimed_name = hit.collider.status()
+	elif not hit.is_empty() and hit.collider is WildPlant:
 		aimed_name = hit.collider.status()
 	elif not hit.is_empty() and hit.collider is Lamp:
 		aimed_name = hit.collider.status()
@@ -423,6 +445,12 @@ func interact() -> void:
 	if target is House.Door:
 		target.open()
 		return
+	if target is WildPlant:
+		var picked: Dictionary = target.pick()
+		for item: String in picked:
+			_gain(item, picked[item])
+		changed.emit()
+		return
 	var machine := target as Machine
 	if machine == null:
 		return
@@ -546,13 +574,72 @@ func _breathe(delta: float) -> void:
 
 	if is_cheating:
 		return
+	var inhaled := _through_mask(poison, delta)
+	food = maxf(food - delta / FOOD_SECONDS, 0.0)
 	var suffocating := SUFFOCATION if oxygen < NO_OXYGEN else 0.0
-	var poisoned := POISONING * clampf((poison - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
-	var harm := maxf(suffocating, poisoned)
+	var poisoned := POISONING * clampf((inhaled - MAX_POISON) / (1.0 - MAX_POISON), 0.0, 1.0)
+	var starving := STARVING if food <= 0.0 else 0.0
+	var harm := maxf(maxf(suffocating, poisoned), starving)
 	health = clampf(health + (-harm if harm > 0.0 else HEALING) * delta, 0.0, MAX_HEALTH)
 	if health <= 0.0:
 		is_dead = true
-		died.emit("Du bist erstickt." if suffocating > poisoned else "Das Gift hat dich umgebracht.")
+		if harm == suffocating:
+			died.emit("Du bist erstickt.")
+		else:
+			died.emit("Das Gift hat dich umgebracht." if harm == poisoned else "Du bist verhungert.")
+
+
+## How much of the poison still gets through. Uses up the cartridge.
+func _through_mask(share: float, delta: float) -> float:
+	if not is_masked or share < 0.01:
+		return share
+	if cartridge <= 0.0:
+		if inventory.cartridge < 1.0:
+			return share
+		inventory.cartridge -= 1.0
+		cartridge = CARTRIDGE_SECONDS
+		message.emit("Neue Filterpatrone eingesetzt.")
+		changed.emit()
+	cartridge = maxf(cartridge - share * delta, 0.0)
+	return 0.0
+
+
+func toggle_mask() -> void:
+	if inventory.mask < 1.0:
+		message.emit("Du hast keine Gasmaske. Mit Tab herstellen: " + Items.cost_text(Items.DATA.mask.cost))
+		return
+	is_masked = not is_masked
+	if is_masked and cartridge <= 0.0 and inventory.cartridge < 1.0:
+		message.emit("Die Maske hat keine Filterpatrone und schützt nicht.")
+	changed.emit()
+
+
+## Seconds the mask still protects in pure poison, with all spare cartridges.
+func mask_seconds() -> float:
+	return cartridge + inventory.cartridge * CARTRIDGE_SECONDS
+
+
+func eat() -> void:
+	if inventory.potato < 1.0:
+		message.emit("Du hast nichts zu essen. Im Tal wachsen Wildkartoffeln.")
+	elif food > 1.0 - POTATO_FOOD / 2.0:
+		message.emit("Du bist satt.")
+	else:
+		inventory.potato -= 1.0
+		food = minf(food + POTATO_FOOD, 1.0)
+	changed.emit()
+
+
+func use_stimpack() -> void:
+	if inventory.stimpack < 1.0:
+		message.emit("Du hast kein Stimpack.")
+	elif health >= MAX_HEALTH:
+		message.emit("Du bist gesund.")
+	else:
+		inventory.stimpack -= 1.0
+		health = minf(health + STIMPACK_HEALTH, MAX_HEALTH)
+		message.emit("Stimpack benutzt.")
+	changed.emit()
 
 
 func _spray(hit: Dictionary) -> void:
