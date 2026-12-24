@@ -153,6 +153,10 @@ func _update_air() -> void:
 		_warning.text = "Der Sauerstoff wird knapp!"
 	elif player.room and not player.room.breaches.is_empty():
 		_warning.text = "Leck zur Oberfläche! Mit Spritzbeton abdichten."
+	elif player.world.has_power_failed():
+		_warning.text = "Stromausfall! Der Generator braucht Kohle."
+	elif player.world.fuel_seconds() < World.LOW_FUEL:
+		_warning.text = "Die Kohle reicht noch %d Sekunden" % ceili(player.world.fuel_seconds())
 	else:
 		_warning.text = ""
 	_danger.color.a = 0.55 * (1.0 - player.health / Player.MAX_HEALTH)

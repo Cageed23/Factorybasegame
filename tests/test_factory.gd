@@ -102,6 +102,47 @@ func _run() -> void:
 		world._physics_process(0.1)
 	_check(world.is_fuel_automatic and generator.amount("coal") > 5.5, "Das Band füllt den Generator")
 
+	# Lamps show power and air.
+	var lamp := world.place_lamp(Vector3(0, FLOOR + 0.1, 2.5), Vector3.UP)
+	room = world.air.room_at(lamp.air_point())
+	room.oxygen = room.volume()
+	room.poison = 0.0
+	generator.stock.coal = 20.0
+	world._physics_process(0.1)
+	_check(lamp.state == Lamp.State.GOOD, "Lampe: " + lamp.status())
+	generator.stock.coal = 3.0
+	world._physics_process(0.1)
+	_check(lamp.state == Lamp.State.WEAK, "Lampe: " + lamp.status())
+	generator.stock.coal = 20.0
+	room.oxygen = room.volume() * 0.1
+	world._physics_process(0.1)
+	_check(lamp.state == Lamp.State.THIN_AIR, "Lampe: " + lamp.status())
+	room.poison = room.volume() * 0.12
+	world._physics_process(0.1)
+	_check(lamp.state == Lamp.State.POISON, "Lampe: " + lamp.status())
+	_check(room.poison_share() < Player.MAX_POISON, "Sie warnt, bevor das Gift schadet")
+	generator.stock.coal = 0.0
+	world._physics_process(0.1)
+	_check(lamp.state == Lamp.State.NO_POWER and world.has_power_failed(), "Lampe: " + lamp.status())
+	room.oxygen = room.volume()
+	room.poison = 0.0
+	generator.stock.coal = 20.0
+
+	# Hanging one with the tool, and taking it down again.
+	await TestCave.enter(player, self)
+	player.position = Vector3(-2.5, FLOOR + 0.3, 2.5)
+	player.rotation.y = PI / 2.0
+	player.camera.rotation.x = 0.0
+	player.inventory.lamp = 1.0
+	player.select_item("lamp")
+	await _wait(3)
+	player.use_tool()
+	_check(world.lamps.size() == 2 and player.inventory.lamp == 0.0, "Spieler hängt eine Lampe an die Wand")
+	await _wait(3)
+	_check(player.aim().get("collider") is Lamp, "Lampe im Blick")
+	player.dismantle()
+	_check(world.lamps.size() == 1 and player.inventory.lamp == 1.0, "X legt sie ins Inventar zurück")
+
 	# E empties and fills, X gives everything back.
 	await TestCave.enter(player, self)
 	player.position = Vector3(3.0, FLOOR + 0.3, 0.5)
@@ -134,7 +175,7 @@ func _run() -> void:
 	world.place_machine("smelter", Vector3i(2, FLOOR, -4))
 	for i in 12:
 		goals.update()
-	_check(goals._index == 6, "Ziele folgen dem Spielstand (%d)" % goals._index)
+	_check(goals._index == 7, "Ziele folgen dem Spielstand (%d)" % goals._index)
 
 	print("FEHLER: %d" % _failed if _failed else "ALLE TESTS OK")
 	quit(1 if _failed else 0)

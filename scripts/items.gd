@@ -26,6 +26,8 @@ const DATA := {
 			"text": "Leitet Luft. R wechselt die Richtung."},
 	"belt": {"name": "Förderband", "group": PART, "cost": {"ingot": 1}, "makes": 2,
 			"text": "Läuft in deine Blickrichtung, R dreht es. Braucht Foundations."},
+	"lamp": {"name": "Grubenlampe", "group": PART, "cost": {"ingot": 1}, "makes": 2,
+			"text": "Leuchtet warm, wenn alles gut ist. Flackern: Strom knapp. Rot: kein Strom. Grün: Gift. Blau: wenig Sauerstoff."},
 
 	"smelter": {"name": "Schmelzofen", "group": MACHINE, "cost": {"stone": 20},
 			"text": "Macht aus Eisenerz und etwas Kohle Eisenbarren. Braucht keinen Strom."},
@@ -106,6 +108,8 @@ static func _model(id: String) -> Node3D:
 			var plate := Foundation.create(Vector3i.ZERO)
 			plate.scale.y = 0.2
 			return plate
+		"lamp":
+			return Lamp.create(Vector3.ZERO, Vector3.UP)
 		"belt":
 			return Belt.create(Vector3i.ZERO, Vector3i.BACK)
 		"pipe":

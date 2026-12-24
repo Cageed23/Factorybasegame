@@ -29,7 +29,7 @@ func _ready() -> void:
 	center.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(center)
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", box(Color(0.07, 0.08, 0.09, 0.94), 18))
+	panel.add_theme_stylebox_override("panel", box(Color(0.07, 0.08, 0.09, 0.94), 14))
 	center.add_child(panel)
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 28)
@@ -195,10 +195,10 @@ func _create_recipe(id: String) -> Control:
 	button.add_theme_font_size_override("font_size", 14)
 	button.focus_mode = FOCUS_NONE
 	button.mouse_entered.connect(_describe.bind(id))
-	button.add_theme_stylebox_override("normal", box(Color(0.62, 0.36, 0.10), 7))
-	button.add_theme_stylebox_override("hover", box(Color(0.78, 0.47, 0.14), 8))
-	button.add_theme_stylebox_override("pressed", box(Color(0.50, 0.28, 0.07), 8))
-	button.add_theme_stylebox_override("disabled", box(Color(0.18, 0.19, 0.21), 8))
+	button.add_theme_stylebox_override("normal", box(Color(0.62, 0.36, 0.10), 4))
+	button.add_theme_stylebox_override("hover", box(Color(0.78, 0.47, 0.14), 4))
+	button.add_theme_stylebox_override("pressed", box(Color(0.50, 0.28, 0.07), 4))
+	button.add_theme_stylebox_override("disabled", box(Color(0.18, 0.19, 0.21), 4))
 	button.pressed.connect(func() -> void:
 		for i in 5 if Input.is_key_pressed(KEY_SHIFT) else 1:
 			player.craft(id))

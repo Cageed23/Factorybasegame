@@ -11,6 +11,8 @@ const SNAP_RANGE := 3
 const NO_CELL := Vector3i.MAX
 ## Rock below this height can't be dug.
 const BOTTOM := -64.0
+## Lamps start to flicker when a generator has coal for fewer seconds than this.
+const LOW_FUEL := 60.0
 
 var ground: Ground
 var house := House.new()
@@ -23,6 +25,7 @@ var foundations := {}
 ## Grid cell (Vector3i) -> Machine standing in it.
 var machines := {}
 var ladders: Array[Ladder] = []
+var lamps: Array[Lamp] = []
 ## Grid cell (Vector3i) -> Pipe.
 var pipes := {}
 ## Grid cell (Vector3i) -> Belt.
@@ -68,6 +71,7 @@ func _physics_process(delta: float) -> void:
 			machine.has_intake = reaches_surface(machine)
 		machine.work(room_of(machine), cloud.share_at(machine.position), delta)
 	_move_goods(delta)
+	_check_lamps()
 
 
 func room_of(machine: Machine) -> Air.Room:
@@ -309,6 +313,49 @@ func place_ladder(at: Vector3, normal: Vector3) -> Ladder:
 func remove_ladder(ladder: Ladder) -> void:
 	ladders.erase(ladder)
 	ladder.queue_free()
+
+
+func place_lamp(at: Vector3, normal: Vector3) -> Lamp:
+	var lamp := Lamp.create(at, normal)
+	add_child(lamp)
+	lamps.append(lamp)
+	return lamp
+
+
+func remove_lamp(lamp: Lamp) -> void:
+	lamps.erase(lamp)
+	lamp.queue_free()
+
+
+## Seconds until the first running generator is out of coal, or INF if none is burning any.
+func fuel_seconds() -> float:
+	var least := INF
+	for machine in machine_list:
+		if machine.type == "generator" and machine.powered and power_demand > 0:
+			least = minf(least, machine.amount("coal") * Machine.SECONDS_PER_COAL)
+	return least
+
+
+## True if generators are there and something needs power, but none of them runs.
+func has_power_failed() -> bool:
+	return power_supply == 0 and power_demand > 0 \
+			and machine_list.any(func(machine: Machine) -> bool: return machine.type == "generator")
+
+
+func is_power_weak() -> bool:
+	return power_supply < power_demand or fuel_seconds() < LOW_FUEL
+
+
+## Lamps need so little power that they are not counted.
+func _check_lamps() -> void:
+	var is_weak := is_power_weak()
+	for lamp in lamps:
+		var point := lamp.air_point()
+		var room := air.room_at(point)
+		if room:
+			lamp.check(power_supply, is_weak, room.oxygen_share(), room.poison_share())
+		else:
+			lamp.check(power_supply, is_weak, 1.0, cloud.share_at(point))
 
 
 func has_ladder_at(at: Vector3) -> bool:

@@ -21,6 +21,8 @@ func _init(player: Player) -> void:
 	_add("Stelle mit Tab einen Schmelzofen her und bau ihn auf", _built.bind("smelter"))
 	_add("Fülle den Ofen mit E und hol Eisenbarren heraus", _has.bind({"ingot": 10}))
 	_add("Baue einen Generator und fülle ihn mit Kohle", _runs.bind("generator"))
+	_add("Häng eine Grubenlampe auf (Tab). Sie zeigt, wie es dem Raum geht",
+			func() -> bool: return not _world.lamps.is_empty())
 	_add("Baue eine Luftturbine und führe Rohre bis nach draußen", _runs.bind("turbine"))
 	_add("Baue einen Luftfilter gegen das Gift", _runs.bind("filter"))
 	_add("Hol einen Erzbohrer aus dem Inventar (Tab) und setz ihn über eine Ader", _runs.bind("drill"))

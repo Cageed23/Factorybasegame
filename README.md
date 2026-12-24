@@ -71,6 +71,18 @@ F3 zurück ins Safehouse. F4 spult das Gift vor: erst bis zur Ankunft, dann bis 
 - Gräbst du bis zur Oberfläche, strömt Gift ein. Mit **Spritzbeton** dichtest du Lecks ab
   und trennst Höhlen voneinander.
 
+## Grubenlampen
+
+Lampen hängst du an Fels, Boden oder Hauswände. Ihr Licht zeigt, wie es dem Raum geht:
+
+| Licht | Bedeutung |
+| --- | --- |
+| warm | Strom und Luft sind gut |
+| flackert | Strom reicht nicht, oder ein Generator hat für weniger als eine Minute Kohle |
+| rot | kein Strom |
+| grün | Gift in der Luft |
+| blau | wenig Sauerstoff |
+
 ## Wo steht was?
 
 | Datei | Inhalt |
@@ -84,6 +96,7 @@ F3 zurück ins Safehouse. F4 spult das Gift vor: erst bis zur Ankunft, dann bis 
 | `scripts/items.gd` | Alle Gegenstände: Name, Kosten, Beschreibung |
 | `scripts/inventory_screen.gd` | Inventar und Herstellen |
 | `scripts/belt.gd` | Förderbänder |
+| `scripts/lamp.gd` | Grubenlampen und ihre Farben |
 | `scripts/goals.gd` | Die Ziele am Anfang |
 | `scripts/pipe.gd`, `scripts/ladder.gd` | Rohre und Leitern |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |
@@ -108,6 +121,7 @@ Immer nur eine Sache ändern, speichern und mit F5 ausprobieren.
 
 6. **Mehr Zeit bis zum Gift:** In `poison_cloud.gd` den Wert `DELAY` von `600.0` auf `1200.0` setzen.
 7. **Eigenes Ziel:** In `goals.gd` eine Zeile mit `_add(...)` ergänzen, zum Beispiel 50 Eisenbarren sammeln.
+8. **Eigene Lichtfarbe:** In `lamp.gd` bei `State.GOOD` die Farbe ändern. Die drei Zahlen sind Rot, Grün und Blau von 0 bis 1.
 
 ## Tests
 

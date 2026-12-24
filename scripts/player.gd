@@ -190,6 +190,8 @@ func _physics_process(delta: float) -> void:
 		aimed_name = Ground.DATA[world.material_at(_rock_point(hit))].name
 	elif not hit.is_empty() and hit.collider is Machine:
 		aimed_name = hit.collider.status()
+	elif not hit.is_empty() and hit.collider is Lamp:
+		aimed_name = hit.collider.status()
 	elif not hit.is_empty() and hit.collider is House.Door:
 		aimed_name = "Tür · E öffnen"
 	elif using_hammer and not hit.is_empty() and hit.collider is Forest:
@@ -351,11 +353,25 @@ func use_tool() -> void:
 			_place_ladder(hit)
 		"fill":
 			_spray(hit)
+		"lamp":
+			_place_lamp(hit)
 		"belt":
 			_place_belt(_target_cell(hit))
 		_:
 			_place_machine(item, _target_cell(hit))
 	changed.emit()
+
+
+func _place_lamp(hit: Dictionary) -> void:
+	if not _can_hang_lamp(hit):
+		message.emit("Lampen brauchen Fels, Boden oder eine Hauswand.")
+	elif _use_up("lamp"):
+		world.place_lamp(hit.position, hit.normal)
+
+
+func _can_hang_lamp(hit: Dictionary) -> bool:
+	return hit.collider is VoxelTerrain or hit.collider is Foundation \
+			or (hit.collider is StaticBody3D and hit.collider.get_parent() is House)
 
 
 func _place_belt(cell: Vector3i) -> void:
@@ -387,6 +403,9 @@ func dismantle() -> void:
 	elif target is Pipe:
 		_refund("pipe")
 		world.remove_pipe(target)
+	elif target is Lamp:
+		_refund("lamp")
+		world.remove_lamp(target)
 	elif target is Ladder:
 		_refund("ladder")
 		world.remove_ladder(target)
@@ -722,6 +741,14 @@ func _update_preview(hit: Dictionary) -> void:
 			var free := world.nearest_foundation_cell(spot)
 			var ok := free != World.NO_CELL
 			_show_box(free if ok else world.foundation_cell_at(spot), Vector3(1.0, 0.15, 1.0), ok)
+		"lamp":
+			if hit.is_empty():
+				return
+			_preview.visible = true
+			_preview.mesh = _preview_box
+			_preview_box.size = Vector3.ONE * 0.36
+			_preview.global_transform = Transform3D(Basis.IDENTITY, hit.position + hit.normal * 0.18)
+			_tint_preview(_can_hang_lamp(hit))
 		"belt":
 			if hit.is_empty() or hit.collider is Machine:
 				return
