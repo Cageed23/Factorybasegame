@@ -36,6 +36,13 @@ const HEALING := 0.5
 ## Seconds a cartridge of the gas mask lasts in pure poison.
 const CARTRIDGE_SECONDS := 75.0
 const STIMPACK_HEALTH := 50.0
+## The flashlight: seconds a battery lasts, and its brightness.
+## Without a battery only a tiny share of the light is left.
+const BATTERY_SECONDS := 240.0
+const FLASHLIGHT_ENERGY := 1.5
+const EMPTY_GLOW := 0.06
+## Lamps with power light up the surroundings within this many metres.
+const LAMP_REACH := 14.0
 ## A full stomach lasts this many seconds. One potato fills this share of it.
 const FOOD_SECONDS := 900.0
 const POTATO_FOOD := 0.2
@@ -65,6 +72,11 @@ var room: Air.Room
 ## How full the stomach is, from 0 to 1.
 var food := 1.0
 var is_masked := false
+var is_flashlight_on := false
+## Charge of the battery in the flashlight, from 0 to 1.
+var charge := 1.0
+## True in daylight or near a lamp that has power.
+var is_in_light := true
 ## Seconds left in the cartridge that is in the mask.
 var cartridge := 0.0
 var is_dead := false
@@ -84,6 +96,7 @@ var _preview_material := StandardMaterial3D.new()
 var _debris := CPUParticles3D.new()
 var _arrow := MeshInstance3D.new()
 var _scan_pause := 0.0
+var _flashlight := SpotLight3D.new()
 
 
 func _init() -> void:
@@ -91,6 +104,7 @@ func _init() -> void:
 		inventory[id] = 0.0
 		collected[id] = 0.0
 	inventory.wood = 12.0
+	inventory.battery = 1.0
 
 
 func _ready() -> void:
@@ -110,12 +124,13 @@ func _ready() -> void:
 	camera.near = 0.05
 	add_child(camera)
 	camera.make_current()
-	var headlamp := SpotLight3D.new()
-	headlamp.spot_range = 22.0
-	headlamp.spot_angle = 42.0
-	headlamp.light_energy = 2.2
-	headlamp.light_color = Color(1.0, 0.93, 0.8)
-	camera.add_child(headlamp)
+	_flashlight.spot_range = 14.0
+	_flashlight.spot_angle = 32.0
+	_flashlight.light_energy = 0.0
+	_flashlight.light_color = Color(1.0, 0.93, 0.8)
+	# Held in the right hand.
+	_flashlight.position = Vector3(0.25, -0.25, 0.0)
+	camera.add_child(_flashlight)
 
 	var viewer := VoxelViewer.new()
 	viewer.view_distance = World.VIEW_DISTANCE
@@ -169,6 +184,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			scan()
 		elif event.physical_keycode == KEY_G:
 			toggle_mask()
+		elif event.physical_keycode == KEY_L:
+			is_flashlight_on = not is_flashlight_on
 		elif event.physical_keycode == KEY_F:
 			eat()
 		elif event.physical_keycode == KEY_Q:
@@ -200,6 +217,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		walk(input, _has_mouse() and Input.is_physical_key_pressed(KEY_SPACE), delta)
 	_breathe(delta)
+	update_flashlight(delta)
 	_scan_pause -= delta
 
 	var using_hammer := tool() == "dig"
@@ -617,6 +635,23 @@ func toggle_mask() -> void:
 ## Seconds the mask still protects in pure poison, with all spare cartridges.
 func mask_seconds() -> float:
 	return cartridge + inventory.cartridge * CARTRIDGE_SECONDS
+
+
+## Uses up the battery and puts in the next one when it is empty.
+func update_flashlight(delta: float) -> void:
+	var head := camera.global_position
+	is_in_light = head.y > world.air.hill_height(head.x, head.z) - 1.0 \
+			or world.lit_lamps_near(head, LAMP_REACH) > 0
+	if is_flashlight_on and not is_cheating:
+		charge = maxf(charge - delta / BATTERY_SECONDS, 0.0)
+		if charge <= 0.0 and inventory.battery >= 1.0:
+			inventory.battery -= 1.0
+			charge = 1.0
+			message.emit("Neue Batterie eingelegt.")
+			changed.emit()
+	# The light fades over the last tenth of the battery.
+	_flashlight.light_energy = FLASHLIGHT_ENERGY * maxf(minf(charge * 10.0, 1.0), EMPTY_GLOW) \
+			if is_flashlight_on else 0.0
 
 
 func eat() -> void:

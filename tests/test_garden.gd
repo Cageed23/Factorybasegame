@@ -120,6 +120,30 @@ func _run() -> void:
 		world._physics_process(1.0)
 	_check(not burner.powered and generator.amount("coal") < coal, "Ohne Gift springt die Kohle ein")
 
+	# Darkness: only lamps with power light up the cave. The flashlight needs batteries.
+	player.position = Vector3(0.5, FLOOR + 0.4, 2.0)
+	generator.stock.coal = 20.0
+	world._physics_process(0.1)
+	world._physics_process(0.1)
+	player.update_flashlight(1.0)
+	_check(player.is_in_light and player.charge == 1.0, "Lampen mit Strom leuchten, ausgeschaltet verbraucht die Taschenlampe nichts")
+	generator.stock.coal = 0.0
+	world._physics_process(0.1)
+	world._physics_process(0.1)
+	player.is_flashlight_on = true
+	player.inventory.battery = 1.0
+	player.update_flashlight(Player.BATTERY_SECONDS / 2.0)
+	_check(not player.is_in_light and is_equal_approx(player.charge, 0.5), "Ohne Strom ist es dunkel, und die Batterie wird leer")
+	player.update_flashlight(Player.BATTERY_SECONDS)
+	_check(player.charge == 1.0 and player.inventory.battery == 0.0, "Die Ersatzbatterie kommt von selbst dran")
+	player.update_flashlight(Player.BATTERY_SECONDS)
+	_check(player.charge == 0.0 and player._flashlight.light_energy < 0.1, "Ohne Batterie glimmt sie nur noch")
+	var backpack: WildPlant = world.plants.filter(func(find: WildPlant) -> bool: return find.kind == "backpack")[0]
+	_check(backpack.pick() == {"battery": 2}, "Im Rucksack liegen Batterien")
+	for i in 100:
+		backpack.grow(1.0, 100.0)
+	_check(backpack.pick().is_empty(), "Ein leerer Rucksack füllt sich nicht wieder")
+
 	# Hunger.
 	player.position = Vector3(0.5, FLOOR + 0.4, 3.0)
 	room.oxygen = room.volume()

@@ -34,7 +34,7 @@ const DATA := {
 	"belt": {"name": "Förderband", "group": PART, "cost": {"ingot": 1}, "makes": 2,
 			"text": "Läuft in deine Blickrichtung, R dreht es. Braucht Foundations."},
 	"lamp": {"name": "Grubenlampe", "group": PART, "cost": {"ingot": 1}, "makes": 2,
-			"text": "Leuchtet warm, wenn alles gut ist. Flackern: Strom knapp. Rot: kein Strom. Grün: Gift. Blau: wenig Sauerstoff."},
+			"text": "Leuchtet warm, wenn alles gut ist. Flackern: Strom knapp. Dunkel: kein Strom. Grün: Gift. Blau: wenig Sauerstoff."},
 
 	"mask": {"name": "Gasmaske", "group": GEAR, "cost": {"ingot": 4, "coal": 2},
 			"text": "G setzt sie auf und ab. Hält Gift ab, solange eine Filterpatrone drin ist. Sauerstoff liefert sie nicht."},
@@ -42,6 +42,8 @@ const DATA := {
 			"text": "Hält in reinem Gift 75 Sekunden. Die Maske nimmt sich von selbst die nächste."},
 	"stimpack": {"name": "Stimpack", "group": GEAR, "cost": {"blossom": 2},
 			"text": "Q gibt dir sofort 50 Gesundheit zurück."},
+	"battery": {"name": "Batterien", "group": GEAR,
+			"text": "Für die Taschenlampe (L), eine reicht 4 Minuten. Liegen in alten Rucksäcken oben im Tal."},
 
 	"smelter": {"name": "Schmelzofen", "group": MACHINE, "cost": {"stone": 20},
 			"text": "Macht aus Eisenerz und etwas Kohle Eisenbarren. Braucht keinen Strom."},
@@ -161,6 +163,11 @@ static func _model(id: String) -> Node3D:
 		"cartridge":
 			Machine._cylinder(model, 0.3, 0.34, Vector3.ZERO, Machine._metal(Color(0.30, 0.38, 0.28)))
 			Machine._cylinder(model, 0.16, 0.12, Vector3(0, 0.22, 0), steel)
+		"battery":
+			for x: float in [-0.2, 0.2]:
+				Machine._cylinder(model, 0.15, 0.5, Vector3(x, 0, 0), Machine._metal(Color(0.12, 0.13, 0.14)))
+				Machine._cylinder(model, 0.152, 0.16, Vector3(x, 0.2, 0), Machine._metal(Color(0.80, 0.50, 0.15)))
+				Machine._cylinder(model, 0.05, 0.06, Vector3(x, 0.3, 0), steel)
 		"stimpack":
 			Machine._cylinder(model, 0.12, 0.7, Vector3.ZERO, Machine._metal(DATA.blossom.color))
 			Machine._cylinder(model, 0.15, 0.14, Vector3(0, 0.4, 0), steel)

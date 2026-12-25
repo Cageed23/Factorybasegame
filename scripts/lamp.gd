@@ -1,7 +1,7 @@
 class_name Lamp
 extends StaticBody3D
 ## A mine lamp for walls, floors and ceilings. Its light tells how the room is doing:
-## warm = all is well, flickering = power is running out, red = no power,
+## warm = all is well, flickering = power is running out, dark = no power,
 ## green = poison in the air, blue = little oxygen.
 ## The colours for air are the same as those of the gauges in the HUD.
 
@@ -12,7 +12,7 @@ const LOOKS := {
 	State.WEAK: {"text": "der Strom wird knapp", "color": Color(1.0, 0.62, 0.28), "energy": 1.5},
 	State.POISON: {"text": "Gift in der Luft", "color": Color(0.62, 0.90, 0.18), "energy": 1.7},
 	State.THIN_AIR: {"text": "wenig Sauerstoff", "color": Color(0.35, 0.62, 1.0), "energy": 1.7},
-	State.NO_POWER: {"text": "kein Strom", "color": Color(1.0, 0.10, 0.05), "energy": 1.2},
+	State.NO_POWER: {"text": "kein Strom", "color": Color(1.0, 0.10, 0.05), "energy": 0.0},
 }
 ## The lamp warns a little before the air starts to do harm.
 const POISON_WARNING := 0.08
@@ -52,6 +52,10 @@ func check(supply: int, is_weak: bool, oxygen: float, poison: float) -> void:
 		state = State.WEAK if is_weak else State.GOOD
 
 
+func is_lit() -> bool:
+	return state != State.NO_POWER
+
+
 func status() -> String:
 	return "Grubenlampe: " + LOOKS[state].text
 
@@ -64,14 +68,12 @@ func _process(delta: float) -> void:
 		State.WEAK:
 			# Irregular dips, like a bad contact.
 			energy *= 0.35 if sin(_time * 11.0) + sin(_time * 17.3) > 1.1 else 1.0
-		State.NO_POWER:
-			# The emergency light breathes slowly.
-			energy *= 0.55 + 0.45 * sin(_time * 2.5)
 	var blend := minf(delta * 12.0, 1.0)
 	_light.light_color = _light.light_color.lerp(look.color, blend)
 	_light.light_energy = lerpf(_light.light_energy, energy, blend)
 	_glass.emission = _light.light_color
-	_glass.emission_energy_multiplier = _light.light_energy * 1.6
+	# Without power only the wire still glimmers. It lights up nothing.
+	_glass.emission_energy_multiplier = maxf(_light.light_energy * 1.6, 0.12)
 
 
 func _build() -> void:

@@ -3,7 +3,10 @@ extends Node3D
 
 ## Daylight fades between these depths below the surface, in metres.
 const DAYLIGHT_FADE_FROM := 0.5
-const DAYLIGHT_FADE_TO := 9.0
+const DAYLIGHT_FADE_TO := 5.0
+## Light that is everywhere underground: with a lamp nearby, and in complete darkness.
+const CAVE_LIGHT := 0.2
+const DARKNESS := 0.006
 
 var world := World.new()
 var player := Player.new()
@@ -11,6 +14,8 @@ var hud := Hud.new()
 
 var _environment := Environment.new()
 var _sun := DirectionalLight3D.new()
+## 1 near a lamp with power, 0 where no light reaches.
+var _lamplight := 0.0
 
 
 func _ready() -> void:
@@ -39,7 +44,11 @@ func _process(delta: float) -> void:
 	_sun.light_energy = 1.1 * daylight
 	_sun.visible = daylight > 0.0
 
+	_lamplight = move_toward(_lamplight, 1.0 if player.is_in_light else 0.0, delta * 2.0)
+	var cave_light := lerpf(DARKNESS, CAVE_LIGHT, _lamplight)
 	var cave_color := Color(0.10, 0.10, 0.09).lerp(Color(0.30, 0.36, 0.14), player.poison)
+	# Haze needs light to be seen.
+	cave_color *= cave_light / CAVE_LIGHT
 	var cave_density := lerpf(0.015, 0.06, player.poison)
 	var blend := minf(delta * 3.0, 1.0)
 	_environment.fog_light_color = _environment.fog_light_color.lerp(
@@ -48,7 +57,7 @@ func _process(delta: float) -> void:
 			lerpf(cave_density, lerpf(0.004, 0.010, outside), daylight), blend)
 	_environment.fog_sky_affect = lerpf(_environment.fog_sky_affect, outside * 0.4, blend)
 	_environment.ambient_light_energy = lerpf(_environment.ambient_light_energy,
-			lerpf(0.2, 0.35 if indoors else 0.75, daylight), blend)
+			lerpf(cave_light, 0.35 if indoors else 0.75, daylight), blend)
 
 
 func _create_environment() -> void:

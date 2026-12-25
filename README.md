@@ -26,6 +26,7 @@ Alle Grafiken sind Platzhalter.
 | X | Gebautes abbauen, es kommt samt Inhalt ins Inventar |
 | E | Tür öffnen, Maschine leeren und auffüllen, Pflanzen ernten |
 | F | Kartoffel essen |
+| L | Taschenlampe an und aus |
 | G | Gasmaske auf- und absetzen |
 | Q | Stimpack benutzen |
 | R | Rohr, Förderband oder Maschine drehen, nach dem Tod neu anfangen |
@@ -93,9 +94,14 @@ Lampen hängst du an Fels, Boden oder Hauswände. Ihr Licht zeigt, wie es dem Ra
 | --- | --- |
 | warm | Strom und Luft sind gut |
 | flackert | Strom reicht nicht, oder ein Generator hat für weniger als eine Minute Kohle |
-| rot | kein Strom |
+| aus | kein Strom, es ist stockdunkel |
 | grün | Gift in der Luft |
 | blau | wenig Sauerstoff |
+
+Unter Tage gibt es kein anderes Licht. Fällt der Strom aus, siehst du fast nichts mehr. Dann hilft
+die **Taschenlampe** (L). Eine Batterie reicht 4 Minuten. Du startest mit einer vollen und einer als
+Ersatz, weitere liegen in orangen **Rucksäcken** oben im Tal. Auch ein brennender Schmelzofen
+leuchtet, er braucht keinen Strom.
 
 ## Wo steht was?
 
@@ -111,7 +117,7 @@ Lampen hängst du an Fels, Boden oder Hauswände. Ihr Licht zeigt, wie es dem Ra
 | `scripts/inventory_screen.gd` | Inventar und Herstellen |
 | `scripts/belt.gd` | Förderbänder |
 | `scripts/lamp.gd` | Grubenlampen und ihre Farben |
-| `scripts/wild_plant.gd` | Wildkartoffeln und Giftblüten im Tal |
+| `scripts/wild_plant.gd` | Wildkartoffeln, Giftblüten und Rucksäcke im Tal |
 | `scripts/goals.gd` | Die Ziele am Anfang |
 | `scripts/pipe.gd`, `scripts/ladder.gd` | Rohre und Leitern |
 | `scripts/world.gd` | Bauregeln: Was darf wo abgebaut oder gebaut werden? |

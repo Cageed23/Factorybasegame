@@ -1,7 +1,8 @@
 class_name WildPlant
 extends StaticBody3D
-## A plant in the valley that is worth a trip: potatoes for food and seeds, and
-## glowing flowers that only grow where the poison is. Picked plants grow back.
+## Something in the valley that is worth a trip: potatoes for food and seeds, glowing
+## flowers that only grow where the poison is, and lost backpacks with batteries.
+## Picked plants grow back, an empty backpack is gone.
 
 ## count = how many there are, from/to = distance from the safehouse in metres,
 ## spacing = distance to the next plant, gives = what one plant yields, needs_poison = grows only after the poison came,
@@ -11,6 +12,8 @@ const KINDS := {
 			"gives": {"potato": 2, "seed": 1}, "needs_poison": false, "regrows": 600.0},
 	"blossom": {"name": "Giftblüte", "count": 22, "from": 38.0, "to": 58.0, "spacing": 9.0,
 			"gives": {"blossom": 2}, "needs_poison": true, "regrows": 300.0},
+	"backpack": {"name": "Alter Rucksack", "count": 14, "from": 16.0, "to": 56.0, "spacing": 8.0,
+			"gives": {"battery": 2}, "needs_poison": false, "regrows": INF},
 }
 ## The steepest ground they grow on: rise over two metres.
 const MAX_SLOPE := 1.6
@@ -55,7 +58,7 @@ static func create(id: String, at: Vector3) -> WildPlant:
 	plant.rotation.y = at.x * 3.0
 	plant.collision_layer = Ladder.LAYER
 	plant.collision_mask = 0
-	plant._plant = potato_model() if id == "potato" else flower_model()
+	plant._plant = _model(id)
 	plant.add_child(plant._plant)
 	plant._shape.shape = CylinderShape3D.new()
 	plant._shape.shape.radius = 0.5
@@ -72,6 +75,8 @@ func is_ripe() -> bool:
 
 
 func status() -> String:
+	if kind == "backpack":
+		return KINDS[kind].name + " · E durchsuchen"
 	return KINDS[kind].name + (" · E ernten" if is_ripe() else ", noch nicht reif")
 
 
@@ -100,6 +105,31 @@ func _show() -> void:
 static func _is_steep(generator: WorldGenerator, at: Vector2) -> bool:
 	return absf(generator.hill_height(at.x + 1.0, at.y) - generator.hill_height(at.x - 1.0, at.y)) > MAX_SLOPE \
 			or absf(generator.hill_height(at.x, at.y + 1.0) - generator.hill_height(at.x, at.y - 1.0)) > MAX_SLOPE
+
+
+static func _model(id: String) -> Node3D:
+	match id:
+		"potato":
+			return potato_model()
+		"blossom":
+			return flower_model()
+	return backpack_model()
+
+
+## Orange, so that it stands out in the forest.
+static func backpack_model() -> Node3D:
+	var model := Node3D.new()
+	var cloth := Machine._metal(Color(0.72, 0.30, 0.08))
+	var dark := Machine._metal(Color(0.16, 0.14, 0.12))
+	cloth.metallic = 0.0
+	Machine._box(model, Vector3(0.44, 0.58, 0.26), Vector3(0, 0.29, 0), cloth)
+	Machine._box(model, Vector3(0.48, 0.12, 0.30), Vector3(0, 0.60, 0), cloth)
+	Machine._box(model, Vector3(0.32, 0.26, 0.10), Vector3(0, 0.20, 0.17), cloth)
+	for x: float in [-0.13, 0.13]:
+		Machine._box(model, Vector3(0.05, 0.62, 0.03), Vector3(x, 0.32, 0.225), dark)
+	Machine._cylinder(model, 0.09, 0.52, Vector3(0, 0.74, 0), dark).rotation.z = PI / 2.0
+	model.rotation.x = -0.25
+	return model
 
 
 ## A bush with pale flowers, also used in the planters.

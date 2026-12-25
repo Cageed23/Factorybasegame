@@ -9,7 +9,7 @@ Linksklick benutzen, zum Abbauen gedrückt halten
 Tab Inventar und Herstellen
 V Eisen und Kohle suchen
 E Tür, Maschine füllen und leeren, pflücken
-F essen · G Gasmaske · Q Stimpack
+L Taschenlampe · F essen · G Gasmaske · Q Stimpack
 R drehen · X Gebautes abbauen
 F1 Cheats · Esc Maus frei"
 const HEADER_COLOR := Color(1.0, 0.72, 0.38)
@@ -26,6 +26,7 @@ var _room := Label.new()
 var _warning := Label.new()
 var _mask := ColorRect.new()
 var _mask_text := Label.new()
+var _flashlight := Label.new()
 var _danger := ColorRect.new()
 var _death := Label.new()
 var _cheats := Label.new()
@@ -156,6 +157,8 @@ func _update_air() -> void:
 			place, player.world.power_supply, player.world.power_demand]
 	var seconds := ceili(player.mask_seconds())
 	_mask.visible = player.is_masked
+	_flashlight.text = "Taschenlampe %s: %d %%, %d Ersatz" % [
+			"an" if player.is_flashlight_on else "aus", ceili(player.charge * 100.0), int(player.inventory.battery)]
 	_mask.material.set_shader_parameter("mist", 1.0 - smoothstep(0.0, 25.0, player.mask_seconds()))
 	_mask_text.visible = player.inventory.mask >= 1.0
 	_mask_text.text = "Maske %s: %d:%02d min" % ["auf" if player.is_masked else "ab", seconds / 60, seconds % 60]
@@ -172,7 +175,8 @@ func _update_air() -> void:
 	elif player.food <= 0.0:
 		_warning.text = "Du verhungerst!"
 	elif player.world.has_power_failed():
-		_warning.text = "Stromausfall! Der Generator braucht Kohle."
+		_warning.text = "Stromausfall! Der Generator braucht Kohle." \
+				+ ("" if player.is_flashlight_on else "\nL schaltet die Taschenlampe ein.")
 	elif player.world.fuel_seconds() < World.LOW_FUEL:
 		_warning.text = "Die Kohle reicht noch %d Sekunden" % ceili(player.world.fuel_seconds())
 	elif player.food < Player.LOW_FOOD:
@@ -228,6 +232,7 @@ func _create_gauges(root: Control) -> void:
 		box.add_child(row)
 		_gauges[gauge[0]] = bar
 	box.add_child(_room)
+	box.add_child(_flashlight)
 	box.add_child(_mask_text)
 	for id: String in Items.DATA:
 		if Items.DATA[id].group == Items.RAW:
@@ -251,7 +256,7 @@ func _create_goals(root: Control) -> void:
 	_cheats.text = "CHEAT-MODUS: unverwundbar, Bauen kostenlos\nLeertaste hoch · Umschalt runter\nF2 Oberfläche · F3 Safehouse · F4 Gift vorspulen"
 	_cheats.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
 	var keys := Label.new()
-	keys.text = "Tab Inventar · V Erz suchen · H Hilfe"
+	keys.text = "Tab Inventar · V Erz suchen · L Licht · H Hilfe"
 	keys.modulate.a = 0.7
 	for label: Label in [_goal_title, _goal_text, keys, _help, _cheats]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

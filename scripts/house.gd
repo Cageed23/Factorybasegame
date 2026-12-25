@@ -46,6 +46,8 @@ func _ready() -> void:
 	lamp.light_color = Color(1.0, 0.72, 0.42)
 	lamp.light_energy = 2.2
 	lamp.omni_range = 9.0
+	# The floor keeps the light out of the caves below.
+	lamp.shadow_enabled = true
 	lamp.position = Vector3(0, HEIGHT - 0.5, 0)
 	add_child(lamp)
 	var bulb := StandardMaterial3D.new()

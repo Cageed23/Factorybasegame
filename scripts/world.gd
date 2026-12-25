@@ -74,7 +74,7 @@ func _physics_process(delta: float) -> void:
 		if machine.type == "turbine":
 			machine.has_intake = reaches_surface(machine)
 		elif machine.type == "planter":
-			machine.lamps = _lamps_near(machine)
+			machine.lamps = lit_lamps_near(machine.position + Vector3.UP, Machine.LAMP_REACH)
 		machine.work(room_of(machine), cloud.share_at(machine.position), delta)
 	_move_goods(delta)
 	_check_lamps()
@@ -358,11 +358,11 @@ func _burner_supply() -> int:
 	return supply
 
 
-func _lamps_near(machine: Machine) -> int:
+## How many lamps with power are within some metres of a point.
+func lit_lamps_near(point: Vector3, reach: float) -> int:
 	var count := 0
 	for lamp in lamps:
-		if lamp.state != Lamp.State.NO_POWER \
-				and lamp.position.distance_to(machine.position + Vector3.UP) < Machine.LAMP_REACH:
+		if lamp.is_lit() and lamp.position.distance_to(point) < reach:
 			count += 1
 	return count
 

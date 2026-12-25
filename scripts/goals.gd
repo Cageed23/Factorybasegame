@@ -15,7 +15,7 @@ var _world: World
 func _init(player: Player) -> void:
 	_player = player
 	_world = player.world
-	_add("Grab dich durch die Luke im Boden nach unten", _has.bind({"stone": 20}))
+	_add("Grab dich durch die Luke im Boden nach unten. L macht Licht", _has.bind({"stone": 20}))
 	_add("Suche mit V nach Erz und bau es ab", _has.bind({"iron": 10, "coal": 5}))
 	_add("Heb einen Raum aus und lege 4 Foundations (Taste 4)", func() -> bool: return _world.foundations.size() >= 4)
 	_add("Stelle mit Tab einen Schmelzofen her und bau ihn auf", _built.bind("smelter"))
@@ -27,7 +27,7 @@ func _init(player: Player) -> void:
 	_add("Baue einen Luftfilter gegen das Gift", _runs.bind("filter"))
 	_add("Stelle eine Gasmaske und zwei Filterpatronen her (Tab)",
 			func() -> bool: return _player.inventory.mask >= 1.0 and _player.mask_seconds() >= 150.0)
-	_add("Such im Tal nach Wildkartoffeln und nimm Samen mit", _has.bind({"seed": 2}))
+	_add("Such im Tal nach Wildkartoffeln und alten Rucksäcken", _has.bind({"seed": 2, "battery": 2}))
 	_add("Baue einen Pflanztrog mit zwei Lampen und pflanze einen Samen (E)", _grows)
 	_add("Hol einen Erzbohrer aus dem Inventar (Tab) und setz ihn über eine Ader", _runs.bind("drill"))
 	_add("Lass ein Förderband Kohle in den Generator bringen", func() -> bool: return _world.is_fuel_automatic)
